@@ -24,7 +24,7 @@
     "auth:bootstrap-admin": "tsx scripts/bootstrap-admin.ts",
     "db:studio": "tsx scripts/database/studio.ts",
     "db:pull": "tsx scripts/database/pull.ts",
-    "doctor": "react-doctor --verbose --scope full --blocking warning",
+    "doctor": "react-doctor --verbose --scope full --blocking warning --no-cache",
     "doctor:staged": "react-doctor --staged --blocking warning --no-score",
     "prepare": "husky"
   },

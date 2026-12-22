@@ -22,5 +22,10 @@ cambios quedan 0. Todas las versiones nuevas llevan al menos 7 dias publicadas.
   `react-doctor` 0.9.12 y pide `minimatch` `^10.2.5`, una linea sin arreglo.
   `react-doctor` lo elimina desde la 0.9.14, pero todas esas versiones (hasta la
   0.9.23) dan cuatro avisos nuevos en `AddToCart`, `ProductForm`, `BasicInfo` y
-  `login/page.tsx`, y el check falla con cualquier aviso. Quita este override
-  cuando subas `react-doctor`.
+  `login/page.tsx`, y el check falla con cualquier aviso.
+- `npm run doctor` lleva `--no-cache` por ese override. La cache de `deslop-js`
+  llama a `Minimatch#makeRe()`, que `minimatch` 11 elimina, y el error deja de
+  detectar dependencias sin usar sin mostrar nada. Sin cache no se llama. Con un
+  fichero y una dependencia sin usar puestos a proposito, el comando informa de
+  los dos, igual que antes del override. Quita el override y `--no-cache` a la
+  vez cuando subas `react-doctor`.
