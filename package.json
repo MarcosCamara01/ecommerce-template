@@ -24,7 +24,7 @@
     "auth:bootstrap-admin": "tsx scripts/bootstrap-admin.ts",
     "db:studio": "tsx scripts/database/studio.ts",
     "db:pull": "tsx scripts/database/pull.ts",
-    "doctor": "react-doctor --verbose --scope full --blocking warning",
+    "doctor": "react-doctor --verbose --scope full --blocking warning --no-cache",
     "doctor:staged": "react-doctor --staged --blocking warning --no-score",
     "prepare": "husky"
   },
@@ -42,7 +42,7 @@
     "@vercel/speed-insights": "^2.0.0",
     "ahooks": "^3.9.5",
     "autoprefixer": "^10.4.21",
-    "better-auth": "1.7.15",
+    "better-auth": "1.7.30",
     "braces": "file:vendor/braces",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -74,10 +74,13 @@
     },
     "braces": "$braces",
     "defu": "6.1.5",
+    "deslop-js@0.9.12": {
+      "minimatch": "11.0.13"
+    },
     "js-cookie": "3.0.8",
     "js-yaml": "4.3.2",
     "lodash": "4.18.1",
-    "postcss-selector-parser": "7.1.6",
+    "postcss-selector-parser": "7.2.1",
     "sharp": "0.35.5",
     "zod": "$zod"
   },
