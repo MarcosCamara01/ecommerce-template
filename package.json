@@ -36,7 +36,7 @@
     "@radix-ui/react-select": "^2.2.6",
     "@radix-ui/react-slot": "^1.2.4",
     "@radix-ui/react-tooltip": "^1.2.8",
-    "@supabase/supabase-js": "2.50.0",
+    "@supabase/supabase-js": "2.120.1",
     "@tanstack/react-query": "^5.75.1",
     "@vercel/analytics": "^2.0.1",
     "@vercel/speed-insights": "^2.0.0",
@@ -53,7 +53,7 @@
     "fuse.js": "^7.1.0",
     "geist": "^1.4.1",
     "motion": "^12.43.0",
-    "next": "16.4.6",
+    "next": "16.5.2",
     "pg": "^8.16.3",
     "postgres": "^3.4.9",
     "react": "^19.2.0",
@@ -68,41 +68,41 @@
     "zod": "^4.6.7"
   },
   "overrides": {
-    "@babel/runtime": "7.26.10",
+    "@babel/runtime": "7.29.20",
     "@esbuild-kit/core-utils@3.3.2": {
       "esbuild": "0.25.12"
     },
     "braces": "$braces",
-    "defu": "6.1.5",
+    "defu": "6.1.7",
     "deslop-js@0.9.12": {
       "minimatch": "11.0.13"
     },
     "js-cookie": "3.0.8",
-    "js-yaml": "4.3.2",
+    "js-yaml": "4.3.3",
     "lodash": "4.18.1",
     "postcss-selector-parser": "7.2.1",
-    "sharp": "0.35.5",
+    "sharp": "0.35.6",
     "zod": "$zod"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.22",
     "@e2e-dev/web": "^0.13.0",
     "@types/pg": "^8.15.5",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.4",
     "@types/react-dom": "^19.2.2",
     "agent-browser": "^0.32.1",
     "ai": "^7.0.128",
     "drizzle-kit": "0.31.11",
     "e2e": "^0.18.0",
     "emulate": "^0.9.0",
-    "eslint": "9.39.1",
-    "eslint-config-next": "16.4.6",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.2",
     "eslint-plugin-react-hooks": "7.1.1",
     "husky": "9.1.7",
     "portless": "^0.15.3",
     "react-doctor": "0.9.12",
-    "supabase": "2.122.0",
-    "tsx": "4.23.15",
+    "supabase": "2.122.1",
+    "tsx": "4.23.16",
     "typescript": "5.9.3"
   }
 }
