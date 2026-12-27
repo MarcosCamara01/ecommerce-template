@@ -1,34 +1,7 @@
 version: 2
 
 updates:
-  - package-ecosystem: npm
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: Europe/Madrid
-    open-pull-requests-limit: 5
-    versioning-strategy: increase-if-necessary
-    commit-message:
-      prefix: "chore(deps)"
-    groups:
-      production-minor-patch:
-        dependency-type: production
-        update-types:
-          - minor
-          - patch
-      development-minor-patch:
-        dependency-type: development
-        update-types:
-          - minor
-          - patch
-    # Major upgrades are planned by hand. Security updates still open PRs.
-    ignore:
-      - dependency-name: "*"
-        update-types:
-          - version-update:semver-major
-
+  # npm updates are handled by the daily dependency audit; GitHub Dependabot security alerts stay enabled separately.
   - package-ecosystem: github-actions
     directory: /
     schedule:
