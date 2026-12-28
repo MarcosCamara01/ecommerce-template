@@ -7,6 +7,6 @@ export function GET() {
     name: "store-template",
     version: "0.1.0",
     endpoint: `${getCanonicalAppOrigin()}/api/mcp`,
-    authSchemes: ["cookie"],
+    authSchemes: ["cookie", "bearer"],
   }));
 }

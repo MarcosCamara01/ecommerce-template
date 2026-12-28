@@ -15,6 +15,8 @@ export default function robots(): MetadataRoute.Robots {
         "/wishlist",
         "/orders",
         "/result",
+        "/approvals",
+        "/mcp-access",
         ...Object.values(AUTH_PAGES),
       ],
     },

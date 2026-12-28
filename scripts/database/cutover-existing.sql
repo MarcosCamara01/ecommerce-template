@@ -690,6 +690,15 @@ CREATE TABLE IF NOT EXISTS app_private.fulfillment_replay_audit (
   CONSTRAINT fulfillment_replay_audit_reason_check
     CHECK(char_length(btrim(reason)) BETWEEN 1 AND 500)
 );
+CREATE TABLE IF NOT EXISTS app_private.mcp_grants (
+  session_id text PRIMARY KEY NOT NULL,
+  token_hash text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT mcp_grants_token_hash_unique UNIQUE(token_hash),
+  CONSTRAINT mcp_grants_session_id_session_id_fk FOREIGN KEY(session_id)
+    REFERENCES app_private.session(id) ON DELETE CASCADE ON UPDATE NO ACTION
+);
 CREATE TABLE IF NOT EXISTS app_private.talvy_confirmations (
   confirmation_id text PRIMARY KEY NOT NULL,
   tenant_id text NOT NULL,
@@ -1017,6 +1026,7 @@ ALTER TABLE app_private.catalog_sync_replay_audit OWNER TO app_owner;
 ALTER TABLE app_private.fulfillment_work OWNER TO app_owner;
 ALTER TABLE app_private.fulfillment_effects OWNER TO app_owner;
 ALTER TABLE app_private.fulfillment_replay_audit OWNER TO app_owner;
+ALTER TABLE app_private.mcp_grants OWNER TO app_owner;
 ALTER TABLE app_private.talvy_confirmations OWNER TO app_owner;
 ALTER TABLE app_private.talvy_ledger_entries OWNER TO app_owner;
 ALTER TABLE app_private.talvy_refs OWNER TO app_owner;
@@ -1172,6 +1182,7 @@ GRANT SELECT, INSERT, UPDATE ON
 TO app_runtime;
 GRANT INSERT ON app_private.fulfillment_replay_audit TO app_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
+  app_private.mcp_grants,
   app_private.talvy_confirmations, app_private.talvy_refs
 TO app_runtime;
 GRANT SELECT, INSERT, DELETE ON

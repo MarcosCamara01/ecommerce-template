@@ -13,6 +13,7 @@ const ROOT_ONLY_SEGMENTS = new Set([
   "search",
   "cart",
   "wishlist",
+  "mcp-access",
   "result",
   "robots.txt",
   "sitemap.xml",

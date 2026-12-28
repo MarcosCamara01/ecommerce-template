@@ -12,6 +12,8 @@ export {
   type UpdateUser,
 } from "./users";
 
+export { mcpGrants } from "./mcp-grants";
+
 // Products
 export {
   productCategoryEnum,

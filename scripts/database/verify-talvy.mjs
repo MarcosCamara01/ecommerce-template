@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { hashPassword } from "better-auth/crypto";
+import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 
 import { GET as manifest } from "../../src/app/.well-known/talvy.json/route.ts";
 import { GET as prune } from "../../src/app/api/cron/talvy-sessions/route.ts";
 import { POST as mcp } from "../../src/app/api/mcp/route.ts";
 import { POST as rpc } from "../../src/app/api/talvy/[...talvy]/route.ts";
+import { issueMcpGrant, revokeMcpGrant } from "../../src/lib/data-access/talvy/grants.ts";
 import { runtimeFor } from "../../src/lib/data-access/talvy/runtime.ts";
 import { db } from "../../src/lib/db/drizzle/connection.ts";
-import { accounts } from "../../src/lib/db/drizzle/schema/users.ts";
+import { mcpGrants } from "../../src/lib/db/drizzle/schema/mcp-grants.ts";
+import { accounts, sessions, users } from "../../src/lib/db/drizzle/schema/users.ts";
 import { getTalvyContext } from "../../src/talvy/context.ts";
 import { auth } from "../../src/utils/auth.ts";
 
@@ -30,10 +33,33 @@ function call(segment, body) {
   return rpc(post("/api/talvy/" + segment, body), { params: Promise.resolve({ talvy: [segment] }) });
 }
 
-async function callTool(name, args, cookie) {
-  const response = await mcp(post("/api/mcp", {
-    jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args },
-  }, cookie));
+/** What a client outside the browser sends: no Origin and no cookie unless a test adds one. */
+function external(authorization, method = "tools/list", params = {}, headers = {}) {
+  return mcp(new NextRequest(origin + "/api/mcp", {
+    method: "POST",
+    headers: {
+      authorization,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...headers,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  }));
+}
+
+async function assertRejected(authorization, headers) {
+  const response = await external(authorization, "tools/list", {}, headers);
+  assert.equal(response.status, 401, authorization);
+  assert.equal(response.headers.get("www-authenticate"), 'Bearer error="invalid_token"');
+  assert.equal((await response.json()).error.code, "UNAUTHORIZED");
+}
+
+async function callTool(name, args, { cookie, token }) {
+  const response = token
+    ? await external(`Bearer ${token}`, "tools/call", { name, arguments: args })
+    : await mcp(post("/api/mcp", {
+        jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args },
+      }, cookie));
   assert.equal(response.status, 200);
   const { result } = await response.json();
   assert.ok(!result.isError, JSON.stringify(result.content));
@@ -58,6 +84,11 @@ async function anonymous() {
     params: { name: "talvy_act", arguments: update },
   }));
   assert.equal(write.status, 401);
+  assert.equal(write.headers.get("www-authenticate"), "Bearer");
+  // Malformed credentials fail before any lookup. This scenario has no database to ask.
+  for (const authorization of ["", "Bearer", "Bearer ", "Bearer a b", "Bearer a,b", "Basic YTpi", "Token abc"]) {
+    await assertRejected(authorization);
+  }
 }
 
 async function signIn(userId) {
@@ -141,7 +172,7 @@ async function store() {
   );
 
   const request = { entity: "fulfillmentWork", action: "replayWork", ...replay };
-  const staged = await callTool("talvy_act", request, cookie);
+  const staged = await callTool("talvy_act", request, { cookie });
   assert.equal(staged.status, "awaiting_human_confirmation");
   assert.equal(await jobState(bob), "needs_attention");
   const id = staged.confirmation.confirmationId;
@@ -159,30 +190,39 @@ async function store() {
   assert.equal(await jobState(bob), "needs_attention");
 
   // The next process has to find these in PostgreSQL.
-  const orders = await callTool("talvy_query", { entity: "orders" }, aliceCookie);
-  const pending = await callTool("talvy_act", request, cookie);
+  const orders = await callTool("talvy_query", { entity: "orders" }, { cookie: aliceCookie });
+  // The agent that asks is outside the browser. The approval belongs to the login behind its token.
+  const { token: aliceToken } = await issueMcpGrant(alice.sessionId);
+  const { token: bobToken } = await issueMcpGrant(bob.sessionId);
+  const pending = await callTool("talvy_act", request, { token: bobToken });
+  assert.equal(pending.status, "awaiting_human_confirmation");
+  assert.equal(await jobState(bob), "needs_attention");
   return {
     aliceCookie,
     bobCookie: cookie,
+    aliceToken,
+    bobToken,
     ref: orders.ref,
     confirmationId: pending.confirmation.confirmationId,
   };
 }
 
 /** Continues in a new process, with its own store and connections, from what store() left behind. */
-async function resume({ aliceCookie, bobCookie, ref, confirmationId }) {
+async function resume({ aliceCookie, bobCookie, aliceToken, bobToken, ref, confirmationId }) {
   const contextOf = (cookie) => getTalvyContext({ headers: new Headers({ cookie }) });
   const [alice, bob] = await Promise.all([contextOf(aliceCookie), contextOf(bobCookie)]);
   const admin = runtimeFor(bob);
 
-  const reread = await callTool("talvy_query", { entity: "orders", ref, include: ["items"] }, aliceCookie);
+  const reread = await callTool("talvy_query", { entity: "orders", ref, include: ["items"] }, { cookie: aliceCookie });
   assert.match(JSON.stringify(reread), /"Tee"/);
   assert.doesNotMatch(JSON.stringify(reread), /"Private"/);
   for (const other of [{ ...alice, userId: "bob" }, { ...alice, sessionId: bob.sessionId }]) {
     assert.equal(await admin.store.getRef(other, ref), null);
   }
 
-  const check = () => callTool("talvy_check", { confirmationId }, bobCookie);
+  await bearer({ alice, aliceCookie, aliceToken, bobCookie, bobToken, confirmationId });
+
+  const check = () => callTool("talvy_check", { confirmationId }, { token: bobToken });
   assert.equal((await check()).status, "waiting");
   // Two people pressing Approve at once: PostgreSQL lets one through.
   const decisions = await Promise.allSettled([
@@ -194,6 +234,93 @@ async function resume({ aliceCookie, bobCookie, ref, confirmationId }) {
   assert.deepEqual([executed.length, refused.length], [1, 1]);
   assert.equal((await check()).status, "executed");
   assert.equal(await jobState(bob), "pending");
+  await revocation({ alice, aliceCookie, bob, bobCookie, bobToken });
+}
+
+async function bearer({ alice, aliceCookie, aliceToken, bobCookie, bobToken, confirmationId }) {
+  const toolNames = async (token) =>
+    (await (await external(`Bearer ${token}`)).json()).result.tools.map((tool) => tool.name).sort();
+  assert.deepEqual(await toolNames(aliceToken), ["talvy_act", "talvy_query"]);
+  assert.deepEqual(await toolNames(bobToken), ["talvy_act", "talvy_check", "talvy_query"]);
+
+  const orderNumbers = async (token) =>
+    JSON.stringify(await callTool("talvy_query", { entity: "orders" }, { token })).match(/\b100[12]\b/g);
+  assert.deepEqual(await orderNumbers(aliceToken), ["1001"]);
+  assert.deepEqual(await orderNumbers(bobToken), ["1002"]);
+  const jobs = await callTool("talvy_query", { entity: "fulfillmentWork" }, { token: bobToken });
+  assert.equal(jobs.rows.length, 1);
+
+  const refusedTool = async (token, name, args) => {
+    const response = await external(`Bearer ${token}`, "tools/call", { name, arguments: args });
+    const { result, error } = await response.json();
+    assert.ok(error || result.isError, `${name} must fail`);
+    return JSON.stringify(error ?? result.content);
+  };
+  await refusedTool(aliceToken, "talvy_query", { entity: "fulfillmentWork" });
+  assert.match(
+    await refusedTool(aliceToken, "talvy_act", { entity: "cartItems", action: "removeItem", ids: [2] }),
+    /NOT_FOUND/,
+  );
+
+  // No tool, RPC route or browser context lets the token decide its own request.
+  for (const name of ["talvy_confirm", "talvy_cancel", "confirmAction"]) {
+    await refusedTool(bobToken, name, { confirmationId });
+  }
+  const headers = { origin, authorization: `Bearer ${bobToken}`, "content-type": "application/json" };
+  for (const segment of ["confirm", "confirmations", "action"]) {
+    const response = await rpc(new NextRequest(`${origin}/api/talvy/${segment}`, {
+      method: "POST", headers, body: JSON.stringify({ confirmationId }),
+    }), { params: Promise.resolve({ talvy: [segment] }) });
+    assert.equal(response.status, 401, segment);
+  }
+  assert.equal(await getTalvyContext({ headers: new Headers(headers) }), null);
+  assert.equal(
+    await getTalvyContext({ headers: new Headers({ cookie: `better-auth.session_token=${bobToken}` }) }),
+    null,
+  );
+
+  // A session cookie's own value is no Bearer token, and a bad token never falls back to a good cookie.
+  const cookieValue = decodeURIComponent(bobCookie.split("=")[1]);
+  for (const forged of ["mcp_forged", cookieValue, cookieValue.split(".")[0], alice.sessionId]) {
+    await assertRejected(`Bearer ${forged}`, { cookie: aliceCookie, origin });
+  }
+}
+
+async function revocation({ alice, aliceCookie, bob, bobCookie, bobToken }) {
+  const accepts = async (token) => (await external(`Bearer ${token}`)).status === 200;
+
+  const { token: replaced } = await issueMcpGrant(alice.sessionId);
+  const { token: current } = await issueMcpGrant(alice.sessionId);
+  await assertRejected(`Bearer ${replaced}`);
+  assert.ok(await accepts(current));
+  await revokeMcpGrant(alice.sessionId);
+  await assertRejected(`Bearer ${current}`);
+
+  const past = new Date(Date.now() - 1000);
+  const future = new Date(Date.now() + 60_000);
+  const { token } = await issueMcpGrant(alice.sessionId);
+  const setAndExpect = async (table, column, value, live) => {
+    await db.update(table).set({ [column]: value });
+    assert.equal(await accepts(token), live, `${column}=${value}`);
+  };
+  await setAndExpect(mcpGrants, "expiresAt", past, false);
+  await setAndExpect(mcpGrants, "expiresAt", future, true);
+  await setAndExpect(sessions, "expiresAt", past, false);
+  await setAndExpect(sessions, "expiresAt", future, true);
+  await setAndExpect(users, "banned", true, false);
+  await setAndExpect(users, "banned", false, true);
+
+  // Demotion applies to the next call.
+  await db.update(users).set({ role: "user" }).where(eq(users.id, bob.userId));
+  const demoted = await external(`Bearer ${bobToken}`, "tools/call", {
+    name: "talvy_query", arguments: { entity: "fulfillmentWork" },
+  });
+  assert.equal((await demoted.json()).result.isError, true);
+
+  await auth.api.signOut({ headers: new Headers({ cookie: bobCookie, origin }) });
+  await assertRejected(`Bearer ${bobToken}`);
+  assert.ok(await accepts(token));
+  assert.ok(await getTalvyContext({ headers: new Headers({ cookie: aliceCookie }) }));
 }
 
 /** The caller has aged every row. Only the sweep, running as app_runtime, may remove them. */

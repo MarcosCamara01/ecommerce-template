@@ -20,6 +20,7 @@ import {
   ordersEntity,
   productsEntity,
 } from "./entities";
+import { pruneMcpGrants } from "./grants";
 
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
@@ -45,7 +46,8 @@ export function runtimeFor(ctx: TalvyContext | null) {
   });
 }
 
-/** Deletes refs and confirmations a day after they expire, and the history of idle sessions. */
+/** Deletes expired grants, refs and confirmations a day after they expire, and the history of idle sessions. */
 export async function pruneTalvySessions() {
+  await pruneMcpGrants();
   await store.pruneExpired({ olderThanMs: RETENTION_MS });
 }

@@ -57,6 +57,8 @@ test("crawlers are kept off private, transactional, and account pages", async ()
     "/orders",
     "/orders/7",
     "/result?session_id=cs_test_1",
+    "/approvals/conf_1",
+    "/mcp-access",
     "/login",
     "/register",
     "/forgot-password",

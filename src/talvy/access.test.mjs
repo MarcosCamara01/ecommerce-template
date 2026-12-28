@@ -84,6 +84,11 @@ test("Talvy isolates shoppers and requires a single admin decision for fulfillme
     "bob|cs_private|Retry after recovery",
   );
 
+  assert.match(
+    psql("-c", "select string_agg(token_hash, ',') from app_private.mcp_grants"),
+    /^[0-9a-f]{64}$/,
+  );
+
   const live = "select count(*) from app_private.talvy_confirmations";
   verify("sweep", url("app_runtime"));
   assert.equal(psql("-c", live), "2");
@@ -95,6 +100,7 @@ test("Talvy isolates shoppers and requires a single admin decision for fulfillme
     update talvy_ledger_entries set created_at = 1;
     update talvy_ui_events set created_at = 1;
     update talvy_sessions set updated_at = 1;
+    update mcp_grants set expires_at = to_timestamp(1);
   `);
   verify("sweep", url("app_runtime"));
   // One scrubbed ref per session stays, so an old ref name is never reused.
@@ -102,8 +108,9 @@ test("Talvy isolates shoppers and requires a single admin decision for fulfillme
     set search_path = app_private;
     select (select count(*) from talvy_confirmations), (select count(*) from talvy_ledger_entries),
       (select count(*) from talvy_ui_events), (select count(*) from talvy_ui_state),
-      (select count(*) from talvy_sessions), (select count(*) from talvy_refs where entity <> '')
-  `).split("\n").at(-1), "0|0|0|0|0|0");
+      (select count(*) from talvy_sessions), (select count(*) from talvy_refs where entity <> ''),
+      (select count(*) from mcp_grants)
+  `).split("\n").at(-1), "0|0|0|0|0|0|0");
 
   // Every app_runtime grant still matches the exact allowlist.
   execFileSync(process.execPath, ["--import", "tsx", "scripts/database/verify.ts"], {

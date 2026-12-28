@@ -92,6 +92,17 @@ test("same-origin writes and writes without a cookie reach the route", async () 
   }
 });
 
+test("MCP clients outside the browser pass, and a Bearer token does not excuse a cross-origin cookie", async () => {
+  const proxy = loadProxy();
+  const send = (headers) => proxy.request("/api/mcp", { method: "POST", headers });
+  const authorization = "Bearer mcp_x";
+  const cookie = "better-auth.session_token=x";
+  assert.equal((await send({ authorization })).headers.get("x-middleware-next"), "1");
+  assert.equal((await send({ cookie, origin: APP_ORIGIN })).headers.get("x-middleware-next"), "1");
+  assert.equal((await send({ cookie })).status, 403);
+  assert.equal((await send({ authorization, cookie, origin: "https://evil.example" })).status, 403);
+});
+
 test("reads are not origin-checked", async () => {
   const proxy = loadProxy();
   for (const path of COOKIE_WRITE_ROUTES) {

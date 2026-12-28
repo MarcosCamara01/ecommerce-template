@@ -42,6 +42,7 @@ describe("pathShould404", () => {
       "/api/mcp",
       "/api/talvy/query",
       "/approvals/conf_123",
+      "/mcp-access",
     ]) {
       assert.equal(pathShould404(pathname), false, pathname);
     }
@@ -63,6 +64,7 @@ describe("pathShould404", () => {
       "/new-in/foo",
       "/cart/foo",
       "/wishlist/foo",
+      "/mcp-access/foo",
       "/result/foo",
       "/orders/not-a-number",
       "/admin/unknown",
