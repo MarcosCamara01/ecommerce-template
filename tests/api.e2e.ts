@@ -29,7 +29,7 @@ test.describe("API, for a visitor", { tags: ["api"] }, () => {
   });
 
   test("the scheduled jobs do nothing for a caller without their credential", async ({ api }) => {
-    for (const path of ["/api/cron/fulfillment", "/api/cron/catalog-sync"]) {
+    for (const path of ["/api/cron/fulfillment", "/api/cron/catalog-sync", "/api/cron/talvy-sessions"]) {
       const response = await api(path);
       // 401 when the job is configured, 503 when the store has no cron secret.
       expect([401, 503], path).toContain(response.status);

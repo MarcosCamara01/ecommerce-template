@@ -29,6 +29,12 @@ const EXPECTED_PRIVILEGES: Record<string, string[]> = {
   fulfillment_work: ["INSERT", "SELECT", "UPDATE"],
   fulfillment_effects: ["INSERT", "SELECT", "UPDATE"],
   fulfillment_replay_audit: ["INSERT"],
+  talvy_confirmations: ["DELETE", "INSERT", "SELECT", "UPDATE"],
+  talvy_ledger_entries: ["DELETE", "INSERT", "SELECT"],
+  talvy_refs: ["DELETE", "INSERT", "SELECT", "UPDATE"],
+  talvy_sessions: ["DELETE", "INSERT", "SELECT"],
+  talvy_ui_events: ["DELETE", "INSERT", "SELECT"],
+  talvy_ui_state: ["DELETE", "SELECT"],
 };
 
 const failures: string[] = [];

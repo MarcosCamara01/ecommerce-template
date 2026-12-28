@@ -141,6 +141,13 @@
       "when": 1795370000000,
       "tag": "0019_checkout-intent-retire",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798484038908,
+      "tag": "0020_talvy-sessions",
+      "breakpoints": true
     }
   ]
 }

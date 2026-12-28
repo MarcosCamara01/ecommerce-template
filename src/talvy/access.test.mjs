@@ -18,13 +18,14 @@ const env = {
   NEXT_PUBLIC_GOOGLE_AUTH_ENABLED: "false",
   AUTH_DATABASE_LAYOUT: "private",
   VERCEL_ENV: "development",
+  CRON_SECRET: randomUUID(),
 };
 
-function verify(scenario, databaseUrl) {
-  execFileSync(process.execPath, [
+function verify(scenario, databaseUrl, state = "") {
+  return execFileSync(process.execPath, [
     "--conditions=react-server", "--import", "tsx",
     "scripts/database/verify-talvy.mjs", scenario,
-  ], { env: { ...env, DATABASE_URL: databaseUrl, TALVY_TEST_DATABASE: databaseUrl }, encoding: "utf8" });
+  ], { env: { ...env, DATABASE_URL: databaseUrl, TALVY_TEST_DATABASE: databaseUrl, TALVY_TEST_STATE: state }, encoding: "utf8" });
 }
 
 test("anonymous Talvy callers have catalog access only and cannot write via MCP or RPC", () => {
@@ -72,14 +73,40 @@ test("Talvy isolates shoppers and requires a single admin decision for fulfillme
   execFileSync(process.execPath, ["--import", "tsx", "scripts/database/migrate.ts"], {
     env: { ...env, MIGRATION_DATABASE_URL: url("app_migrator") },
   });
-  execFileSync(bin("psql"), [
-    "-X", "-v", "ON_ERROR_STOP=1", "-f", "scripts/database/fixtures/talvy.sql", url("postgres"),
-  ]);
-  verify("store", url("app_runtime"));
-  const audit = execFileSync(bin("psql"), [
-    "-XAt", "-c",
-    "select operator_user_id, target_id, reason from app_private.fulfillment_replay_audit",
-    url("postgres"),
-  ], { encoding: "utf8" });
-  assert.equal(audit.trim(), "bob|cs_private|Retry after recovery");
+  const psql = (...args) => execFileSync(bin("psql"), [
+    "-XAt", "-v", "ON_ERROR_STOP=1", ...args, url("postgres"),
+  ], { encoding: "utf8" }).trim();
+  psql("-f", "scripts/database/fixtures/talvy.sql");
+  const state = verify("store", url("app_runtime"));
+  verify("resume", url("app_runtime"), state);
+  assert.equal(
+    psql("-c", "select operator_user_id, target_id, reason from app_private.fulfillment_replay_audit"),
+    "bob|cs_private|Retry after recovery",
+  );
+
+  const live = "select count(*) from app_private.talvy_confirmations";
+  verify("sweep", url("app_runtime"));
+  assert.equal(psql("-c", live), "2");
+  psql("-c", `
+    set search_path = app_private;
+    insert into talvy_ui_state select tenant_id, user_id, session_id, 'k', '1', 1 from talvy_sessions;
+    update talvy_confirmations set expires_at = 1;
+    update talvy_refs set expires_at = 1;
+    update talvy_ledger_entries set created_at = 1;
+    update talvy_ui_events set created_at = 1;
+    update talvy_sessions set updated_at = 1;
+  `);
+  verify("sweep", url("app_runtime"));
+  // One scrubbed ref per session stays, so an old ref name is never reused.
+  assert.equal(psql("-c", `
+    set search_path = app_private;
+    select (select count(*) from talvy_confirmations), (select count(*) from talvy_ledger_entries),
+      (select count(*) from talvy_ui_events), (select count(*) from talvy_ui_state),
+      (select count(*) from talvy_sessions), (select count(*) from talvy_refs where entity <> '')
+  `).split("\n").at(-1), "0|0|0|0|0|0");
+
+  // Every app_runtime grant still matches the exact allowlist.
+  execFileSync(process.execPath, ["--import", "tsx", "scripts/database/verify.ts"], {
+    env: { ...env, VERIFY_DATABASE_URL: url("app_runtime") },
+  });
 });

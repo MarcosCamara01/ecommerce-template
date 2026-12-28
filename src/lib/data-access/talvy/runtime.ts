@@ -3,9 +3,13 @@ import "server-only";
 import {
   createMemorySessionStore,
   createTalvyRuntime,
-  type SessionStore,
   type TalvyContext,
 } from "talvy/core";
+import { createDrizzlePgSessionStore } from "talvy/drizzle/pg";
+
+import { db } from "@/lib/db/drizzle/connection";
+// Binds Talvy's own tables to app_private before the store renders any SQL.
+import "@/lib/db/drizzle/schema/talvy";
 
 import {
   cartItemsEntity,
@@ -17,12 +21,9 @@ import {
   productsEntity,
 } from "./entities";
 
-declare global {
-  var talvySessionStore: SessionStore | undefined;
-}
+const RETENTION_MS = 24 * 60 * 60 * 1000;
 
-// Next.js bundles the MCP route and the approval page separately.
-const store = (globalThis.talvySessionStore ??= createMemorySessionStore());
+const store = createDrizzlePgSessionStore(db);
 const shopperEntities = [
   productsEntity,
   cartItemsEntity,
@@ -42,4 +43,9 @@ export function runtimeFor(ctx: TalvyContext | null) {
     entities: [productsEntity],
     store: createMemorySessionStore(),
   });
+}
+
+/** Deletes refs and confirmations a day after they expire, and the history of idle sessions. */
+export async function pruneTalvySessions() {
+  await store.pruneExpired({ olderThanMs: RETENTION_MS });
 }

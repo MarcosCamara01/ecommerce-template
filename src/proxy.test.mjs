@@ -104,7 +104,7 @@ test("reads are not origin-checked", async () => {
 
 test("webhooks, cron jobs, and Better Auth keep their own credential checks", async () => {
   const proxy = loadProxy();
-  for (const path of ["/api/stripe/webhooks", "/api/cron/fulfillment", "/api/cron/catalog-sync", "/api/auth/sign-in/email", "/api/auth/email-form"]) {
+  for (const path of ["/api/stripe/webhooks", "/api/cron/fulfillment", "/api/cron/catalog-sync", "/api/cron/talvy-sessions", "/api/auth/sign-in/email", "/api/auth/email-form"]) {
     for (const method of ["GET", "POST"]) {
       const response = await proxy.request(path, write(method, { origin: "https://evil.example" }));
       assert.equal(response.headers.get("x-middleware-next"), "1", `${method} ${path}`);
@@ -154,7 +154,7 @@ test("orders admit signed-in users while admin descendants require catalog capab
 
 test("scheduled jobs run on the deployment host instead of being redirected", async () => {
   const proxy = loadProxy({ canonicalRedirect: new URL("https://shop.example.test/") });
-  for (const path of ["/api/cron/fulfillment", "/api/cron/catalog-sync"]) {
+  for (const path of ["/api/cron/fulfillment", "/api/cron/catalog-sync", "/api/cron/talvy-sessions"]) {
     const response = await proxy.request(path);
     assert.equal(response.headers.get("location"), null, path);
     assert.equal(response.headers.get("x-middleware-next"), "1", path);

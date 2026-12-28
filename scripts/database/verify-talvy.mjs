@@ -3,6 +3,7 @@ import { hashPassword } from "better-auth/crypto";
 import { NextRequest } from "next/server";
 
 import { GET as manifest } from "../../src/app/.well-known/talvy.json/route.ts";
+import { GET as prune } from "../../src/app/api/cron/talvy-sessions/route.ts";
 import { POST as mcp } from "../../src/app/api/mcp/route.ts";
 import { POST as rpc } from "../../src/app/api/talvy/[...talvy]/route.ts";
 import { runtimeFor } from "../../src/lib/data-access/talvy/runtime.ts";
@@ -28,6 +29,19 @@ function post(path, body, cookie = "") {
 function call(segment, body) {
   return rpc(post("/api/talvy/" + segment, body), { params: Promise.resolve({ talvy: [segment] }) });
 }
+
+async function callTool(name, args, cookie) {
+  const response = await mcp(post("/api/mcp", {
+    jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args },
+  }, cookie));
+  assert.equal(response.status, 200);
+  const { result } = await response.json();
+  assert.ok(!result.isError, JSON.stringify(result.content));
+  return result.structuredContent;
+}
+
+const jobState = async (admin) =>
+  (await runtimeFor(admin).query(admin, "fulfillmentWork")).card.rows[0].state;
 
 async function anonymous() {
   const response = await manifest(new NextRequest(origin + "/.well-known/talvy.json"));
@@ -64,7 +78,7 @@ async function signIn(userId) {
 }
 
 async function store() {
-  const { ctx: alice } = await signIn("alice");
+  const { ctx: alice, cookie: aliceCookie } = await signIn("alice");
   const { ctx: bob, cookie } = await signIn("bob");
   const shopper = runtimeFor(alice);
   const admin = runtimeFor(bob);
@@ -126,20 +140,10 @@ async function store() {
     { code: "NOT_FOUND" },
   );
 
-  const job = async () => (await read(bob, "fulfillmentWork")).rows[0].state;
-  const response = await mcp(post("/api/mcp", {
-    jsonrpc: "2.0", id: 2, method: "tools/call",
-    params: {
-      name: "talvy_act",
-      arguments: {
-        entity: "fulfillmentWork", action: "replayWork",
-        ...replay,
-      },
-    },
-  }, cookie));
-  const staged = (await response.json()).result.structuredContent;
+  const request = { entity: "fulfillmentWork", action: "replayWork", ...replay };
+  const staged = await callTool("talvy_act", request, cookie);
   assert.equal(staged.status, "awaiting_human_confirmation");
-  assert.equal(await job(), "needs_attention");
+  assert.equal(await jobState(bob), "needs_attention");
   const id = staged.confirmation.confirmationId;
   assert.equal(staged.approvalUrl, origin + "/approvals/" + id);
   const direct = await rpc(post("/api/talvy/confirm", { confirmationId: id }, cookie), {
@@ -152,18 +156,60 @@ async function store() {
   await admin.cancelConfirmation(bob, id, "Refused by user");
   assert.equal((await admin.checkApproval(bob, id)).status, "refused");
   await assert.rejects(admin.confirmAction(bob, id), { code: "CONFIRMATION_INVALID" });
-  assert.equal(await job(), "needs_attention");
+  assert.equal(await jobState(bob), "needs_attention");
 
-  const pending = await admin.executeAction(bob, "fulfillmentWork", "replayWork", replay);
-  const next = pending.confirmation.confirmationId;
-  assert.equal((await admin.confirmAction(bob, next)).status, "executed");
-  await assert.rejects(admin.confirmAction(bob, next), { code: "CONFIRMATION_CONSUMED" });
-  assert.equal(await job(), "pending");
+  // The next process has to find these in PostgreSQL.
+  const orders = await callTool("talvy_query", { entity: "orders" }, aliceCookie);
+  const pending = await callTool("talvy_act", request, cookie);
+  return {
+    aliceCookie,
+    bobCookie: cookie,
+    ref: orders.ref,
+    confirmationId: pending.confirmation.confirmationId,
+  };
+}
+
+/** Continues in a new process, with its own store and connections, from what store() left behind. */
+async function resume({ aliceCookie, bobCookie, ref, confirmationId }) {
+  const contextOf = (cookie) => getTalvyContext({ headers: new Headers({ cookie }) });
+  const [alice, bob] = await Promise.all([contextOf(aliceCookie), contextOf(bobCookie)]);
+  const admin = runtimeFor(bob);
+
+  const reread = await callTool("talvy_query", { entity: "orders", ref, include: ["items"] }, aliceCookie);
+  assert.match(JSON.stringify(reread), /"Tee"/);
+  assert.doesNotMatch(JSON.stringify(reread), /"Private"/);
+  for (const other of [{ ...alice, userId: "bob" }, { ...alice, sessionId: bob.sessionId }]) {
+    assert.equal(await admin.store.getRef(other, ref), null);
+  }
+
+  const check = () => callTool("talvy_check", { confirmationId }, bobCookie);
+  assert.equal((await check()).status, "waiting");
+  // Two people pressing Approve at once: PostgreSQL lets one through.
+  const decisions = await Promise.allSettled([
+    admin.confirmAction(bob, confirmationId),
+    admin.confirmAction(bob, confirmationId),
+  ]);
+  const executed = decisions.filter(({ value }) => value?.status === "executed");
+  const refused = decisions.filter(({ reason }) => reason?.code === "CONFIRMATION_CONSUMED");
+  assert.deepEqual([executed.length, refused.length], [1, 1]);
+  assert.equal((await check()).status, "executed");
+  assert.equal(await jobState(bob), "pending");
+}
+
+/** The caller has aged every row. Only the sweep, running as app_runtime, may remove them. */
+async function sweep() {
+  const run = (secret) => prune(new NextRequest(origin + "/api/cron/talvy-sessions", {
+    headers: { authorization: `Bearer ${secret}` },
+  }));
+  assert.equal((await run("wrong")).status, 401);
+  assert.equal((await run(process.env.CRON_SECRET)).status, 200);
 }
 
 try {
   if (process.argv[2] === "anonymous") await anonymous();
-  else if (process.argv[2] === "store") await store();
+  else if (process.argv[2] === "store") console.log(JSON.stringify(await store()));
+  else if (process.argv[2] === "resume") await resume(JSON.parse(process.env.TALVY_TEST_STATE));
+  else if (process.argv[2] === "sweep") await sweep();
   else throw new Error("Missing test scenario");
 } finally {
   await db.$client.end();
