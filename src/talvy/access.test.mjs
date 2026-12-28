@@ -61,7 +61,8 @@ test("Talvy isolates shoppers and requires a single admin decision for fulfillme
   execFileSync(bin("pg_ctl"), [
     "-D", data, "-l", join(dir, "postgres.log"),
     "-o", `-h 127.0.0.1 -p ${port} -k ''`, "start",
-  ]);
+    // PostgreSQL on macOS refuses to start without a locale.
+  ], { env: { ...process.env, LC_ALL: "C" } });
   started = true;
 
   const url = (role) => `postgresql://${role}:${password}@127.0.0.1:${port}/postgres`;
