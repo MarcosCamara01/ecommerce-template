@@ -521,7 +521,7 @@ async function main() {
     const eventPayload = JSON.stringify({
       id: eventId,
       object: "event",
-      api_version: "2026-07-29.dahlia",
+      api_version: "2026-08-26.dahlia",
       created: Math.floor(Date.now() / 1000),
       data: {
         object: {

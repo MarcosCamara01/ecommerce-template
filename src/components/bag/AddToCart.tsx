@@ -38,6 +38,35 @@ interface AddToCartProps {
   className?: string;
 }
 
+function getAddToCartLabel(options: {
+  soldOut: boolean;
+  added: boolean;
+  compact: boolean;
+  size: ProductSize | undefined;
+  price: string;
+}): string {
+  if (options.soldOut) return "Sold out";
+  if (options.added) return options.compact ? "Added ✓" : "Added ✓ — view bag";
+  return options.compact
+    ? "Add to bag"
+    : `Add ${options.size ?? ""} to bag — ${options.price}`;
+}
+
+function landOnDesktop(
+  source: HTMLElement | null,
+  line: { name: string; color: string; size: ProductSize },
+  setLanding: (value: boolean) => void,
+  setAdded: (value: boolean) => void,
+) {
+  setLanding(true);
+  void flyToBag(source).then((flew) => {
+    bumpBag();
+    setLanding(false);
+    setAdded(true);
+    window.setTimeout(() => openBag(line), flew ? 160 : 0);
+  });
+}
+
 /**
  * Add to bag. Desktop: the photo flies to the Bag pill (600ms), the counter
  * bumps, then the drawer opens. Phones: the "Added" panel rises instead.
@@ -60,38 +89,48 @@ export function AddToCart({
   const busy = isAdding || landing;
   const [sheetItem, setSheetItem] = useState<AddedItem | null>(null);
 
+  const handleSuccess = (selectedSize: ProductSize) => {
+    const line = {
+      name: displayName(product.name),
+      color: selectedVariant.color,
+      size: selectedSize,
+    };
+    if (window.matchMedia(DESKTOP).matches) {
+      landOnDesktop(flySource(), line, setLanding, setAdded);
+      return;
+    }
+    setSheetItem({
+      ...line,
+      price: product.price,
+      image: selectedVariant.images[0],
+    });
+  };
+
   const { run: throttledAddToCart } = useThrottleFn(
     () => {
       if (!size) return;
       // Phones have no flight: there the count changes at the tap.
       if (window.matchMedia(DESKTOP).matches) holdBagCount();
-      addToCart({ size, variantId: selectedVariant.id }, {
-        onSuccess: () => {
-          const line = { name: displayName(product.name), color: selectedVariant.color, size };
-          if (window.matchMedia(DESKTOP).matches) {
-            setLanding(true);
-            void flyToBag(flySource()).then((flew) => {
-              bumpBag();
-              setLanding(false);
-              setAdded(true);
-              window.setTimeout(() => openBag(line), flew ? 160 : 0);
-            });
-          } else {
-            setSheetItem({
-              ...line,
-              price: product.price,
-              image: selectedVariant.images[0],
-            });
-          }
+      addToCart(
+        { size, variantId: selectedVariant.id },
+        {
+          onSuccess: () => handleSuccess(size),
+          onError: releaseBagCount,
         },
-        onError: releaseBagCount,
-      });
+      );
     },
     { wait: 300 },
   );
 
   const price = formatPriceFromEuros(product.price);
   const soldOut = selectedVariant.sizes.length === 0;
+  const label = getAddToCartLabel({ soldOut, added, compact, size, price });
+
+  const handleClick = () => {
+    if (busy) return;
+    if (added) openBag();
+    else throttledAddToCart();
+  };
 
   return (
     <>
@@ -103,11 +142,7 @@ export function AddToCart({
         // button drops keyboard focus to the top of the page.
         aria-busy={busy || undefined}
         aria-disabled={busy || undefined}
-        onClick={() => {
-          if (busy) return;
-          if (added) openBag();
-          else throttledAddToCart();
-        }}
+        onClick={handleClick}
         className={cn("w-full", className)}
       >
         {busy ? (
@@ -115,15 +150,9 @@ export function AddToCart({
             <Spinner className="busy-in motion-reduce:animate-none" />
             Adding…
           </>
-        ) : soldOut
-          ? "Sold out"
-          : added
-            ? compact
-              ? "Added ✓"
-              : "Added ✓ — view bag"
-            : compact
-              ? "Add to bag"
-              : `Add ${size ?? ""} to bag — ${price}`}
+        ) : (
+          label
+        )}
       </Button>
       <AddedSheet item={sheetItem} onClose={() => setSheetItem(null)} />
     </>

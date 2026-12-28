@@ -24,7 +24,7 @@
     "auth:bootstrap-admin": "tsx scripts/bootstrap-admin.ts",
     "db:studio": "tsx scripts/database/studio.ts",
     "db:pull": "tsx scripts/database/pull.ts",
-    "doctor": "react-doctor --verbose --scope full --blocking warning --no-cache",
+    "doctor": "react-doctor --verbose --scope full --blocking warning",
     "doctor:staged": "react-doctor --staged --blocking warning --no-score",
     "prepare": "husky"
   },
@@ -61,7 +61,7 @@
     "react-icons": "^5.5.0",
     "server-only": "0.0.1",
     "sonner": "^2.0.7",
-    "stripe": "22.5.0",
+    "stripe": "22.6.2",
     "tailwind-merge": "^2.6.0",
     "tailwindcss": "^3.4.18",
     "tailwindcss-animate": "^1.0.7",
@@ -74,9 +74,6 @@
     },
     "braces": "$braces",
     "defu": "6.1.7",
-    "deslop-js@0.9.12": {
-      "minimatch": "11.0.19"
-    },
     "js-cookie": "3.0.8",
     "js-yaml": "4.3.3",
     "lodash": "4.18.1",
@@ -100,7 +97,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "husky": "9.1.7",
     "portless": "^0.15.3",
-    "react-doctor": "0.9.12",
+    "react-doctor": "0.9.23",
     "supabase": "2.122.1",
     "tsx": "4.23.16",
     "typescript": "5.9.3"

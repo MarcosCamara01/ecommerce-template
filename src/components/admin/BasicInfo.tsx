@@ -10,7 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { forwardRef, useImperativeHandle, useState } from "react";
+import { forwardRef, type ReactNode, useImperativeHandle, useState } from "react";
 import { cn } from "@/lib/utils";
 import type { ProductCategory } from "@/lib/db/drizzle/schema";
 import { STRIPE_EUR_MAX_CHARGE_CENTS } from "@/lib/stripe/amount-limits";
@@ -46,17 +46,54 @@ interface BasicInfoProps {
   onFieldChange?: (field: string) => void;
 }
 
+function readInitialBasicInfo(initialData?: BasicInfoInitialData) {
+  return {
+    name: initialData?.name || "",
+    description: initialData?.description || "",
+    price: initialData?.price?.toString() || "",
+    category: (initialData?.category || "") as ProductCategory | "",
+  };
+}
+
+function fieldAccessibility(id: string, fieldErrors?: string[]) {
+  const hasError = Boolean(fieldErrors);
+  return {
+    "aria-invalid": hasError,
+    "aria-describedby": hasError ? `${id}-error` : undefined,
+  };
+}
+
+interface RequiredFieldProps {
+  htmlFor: string;
+  label: string;
+  error?: string;
+  children: ReactNode;
+}
+
+function RequiredField({ htmlFor, label, error, children }: RequiredFieldProps) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={htmlFor} className="text-sm font-medium">
+        {label} <span className="text-err-fg">*</span>
+      </Label>
+      {children}
+      {error && (
+        <p id={`${htmlFor}-error`} className="text-sm font-medium text-err-fg">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export const BasicInfo = forwardRef<BasicInfoRef, BasicInfoProps>(
   ({ errors, initialData, onFieldChange }, ref) => {
-    const [name, setName] = useState(initialData?.name || "");
-    const [description, setDescription] = useState(
-      initialData?.description || "",
-    );
-    const [price, setPrice] = useState(
-      () => initialData?.price?.toString() || "",
-    );
+    const defaults = readInitialBasicInfo(initialData);
+    const [name, setName] = useState(defaults.name);
+    const [description, setDescription] = useState(defaults.description);
+    const [price, setPrice] = useState(defaults.price);
     const [category, setCategory] = useState<ProductCategory | "">(
-      initialData?.category || "",
+      defaults.category,
     );
 
     useImperativeHandle(ref, () => ({
@@ -65,22 +102,21 @@ export const BasicInfo = forwardRef<BasicInfoRef, BasicInfoProps>(
       price,
       category,
       reset: () => {
-        setName(initialData?.name || "");
-        setDescription(initialData?.description || "");
-        setPrice(initialData?.price?.toString() || "");
-        setCategory(initialData?.category || "");
+        const next = readInitialBasicInfo(initialData);
+        setName(next.name);
+        setDescription(next.description);
+        setPrice(next.price);
+        setCategory(next.category);
       },
     }));
 
     return (
       <div className="space-y-5">
-        <div className="space-y-2">
-          <Label
-            htmlFor="name"
-            className="text-sm font-medium"
-          >
-            Product name <span className="text-err-fg">*</span>
-          </Label>
+        <RequiredField
+          htmlFor="name"
+          label="Product name"
+          error={errors?.name?.[0]}
+        >
           <Input
             id="name"
             maxLength={CATALOG_PRODUCT_NAME_MAX_LENGTH}
@@ -89,26 +125,17 @@ export const BasicInfo = forwardRef<BasicInfoRef, BasicInfoProps>(
               setName(e.target.value);
               onFieldChange?.("name");
             }}
-            aria-invalid={Boolean(errors?.name)}
-            aria-describedby={errors?.name ? "name-error" : undefined}
+            {...fieldAccessibility("name", errors?.name)}
             placeholder="Enter product name"
-            className={cn(
-              "h-11",
-              errors?.name && "border-err-line",
-            )}
+            className={cn("h-11", errors?.name && "border-err-line")}
           />
-          {errors?.name && (
-            <p id="name-error" className="text-sm font-medium text-err-fg">{errors.name[0]}</p>
-          )}
-        </div>
+        </RequiredField>
 
-        <div className="space-y-2">
-          <Label
-            htmlFor="description"
-            className="text-sm font-medium"
-          >
-            Description <span className="text-err-fg">*</span>
-          </Label>
+        <RequiredField
+          htmlFor="description"
+          label="Description"
+          error={errors?.description?.[0]}
+        >
           <Textarea
             id="description"
             maxLength={CATALOG_PRODUCT_DESCRIPTION_MAX_LENGTH}
@@ -117,30 +144,21 @@ export const BasicInfo = forwardRef<BasicInfoRef, BasicInfoProps>(
               setDescription(e.target.value);
               onFieldChange?.("description");
             }}
-            aria-invalid={Boolean(errors?.description)}
-            aria-describedby={errors?.description ? "description-error" : undefined}
+            {...fieldAccessibility("description", errors?.description)}
             placeholder="Describe your product in detail..."
             className={cn(
               "min-h-[120px] resize-none",
-              errors?.description &&
-                "border-err-line",
+              errors?.description && "border-err-line",
             )}
           />
-          {errors?.description && (
-            <p id="description-error" className="text-sm font-medium text-err-fg">
-              {errors.description[0]}
-            </p>
-          )}
-        </div>
+        </RequiredField>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-          <div className="space-y-2">
-            <Label
-              htmlFor="price"
-              className="text-sm font-medium"
-            >
-              Price (€) <span className="text-err-fg">*</span>
-            </Label>
+          <RequiredField
+            htmlFor="price"
+            label="Price (€)"
+            error={errors?.price?.[0]}
+          >
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">
                 €
@@ -157,29 +175,18 @@ export const BasicInfo = forwardRef<BasicInfoRef, BasicInfoProps>(
                   setPrice(e.target.value);
                   onFieldChange?.("price");
                 }}
-                aria-invalid={Boolean(errors?.price)}
-                aria-describedby={errors?.price ? "price-error" : undefined}
+                {...fieldAccessibility("price", errors?.price)}
                 placeholder="0.00"
-                className={cn(
-                  "h-11 pl-8",
-                  errors?.price && "border-err-line",
-                )}
+                className={cn("h-11 pl-8", errors?.price && "border-err-line")}
               />
             </div>
-            {errors?.price && (
-              <p id="price-error" className="text-sm font-medium text-err-fg">
-                {errors.price[0]}
-              </p>
-            )}
-          </div>
+          </RequiredField>
 
-          <div className="space-y-2">
-            <Label
-              htmlFor="category"
-              className="text-sm font-medium"
-            >
-              Category <span className="text-err-fg">*</span>
-            </Label>
+          <RequiredField
+            htmlFor="category"
+            label="Category"
+            error={errors?.category?.[0]}
+          >
             <Select
               value={category}
               onValueChange={(v) => {
@@ -189,13 +196,8 @@ export const BasicInfo = forwardRef<BasicInfoRef, BasicInfoProps>(
             >
               <SelectTrigger
                 id="category"
-                aria-invalid={Boolean(errors?.category)}
-                aria-describedby={errors?.category ? "category-error" : undefined}
-                className={cn(
-                  "h-11",
-                  errors?.category &&
-                    "border-err-line",
-                )}
+                {...fieldAccessibility("category", errors?.category)}
+                className={cn("h-11", errors?.category && "border-err-line")}
               >
                 <SelectValue placeholder="Select a category" />
               </SelectTrigger>
@@ -207,12 +209,7 @@ export const BasicInfo = forwardRef<BasicInfoRef, BasicInfoProps>(
                 ))}
               </SelectContent>
             </Select>
-            {errors?.category && (
-              <p id="category-error" className="text-sm font-medium text-err-fg">
-                {errors.category[0]}
-              </p>
-            )}
-          </div>
+          </RequiredField>
         </div>
       </div>
     );
