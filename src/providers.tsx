@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LazyMotion } from "motion/react";
 import { ReactNode, useState } from "react";
 
+import { TalvyAgentBootstrap } from "@/components/talvy/TalvyAgentBootstrap";
 import { InputModality } from "@/components/ui/input-modality";
 
 function createQueryClient() {
@@ -29,6 +30,7 @@ export function Providers({ children }: { children: ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <LazyMotion features={loadMotionFeatures} strict>
         <InputModality />
+        <TalvyAgentBootstrap />
         {children}
       </LazyMotion>
     </QueryClientProvider>
