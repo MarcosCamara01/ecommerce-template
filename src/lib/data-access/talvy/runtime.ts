@@ -31,14 +31,7 @@ const shopperEntities = [
 ];
 const shopper = createTalvyRuntime({ entities: shopperEntities, store });
 const admin = createTalvyRuntime({
-  entities: [
-    productsEntity,
-    cartItemsEntity,
-    ordersEntity,
-    checkoutIntentsEntity,
-    fulfillmentWorkEntity,
-    catalogSyncOperationsEntity,
-  ],
+  entities: [...shopperEntities, fulfillmentWorkEntity, catalogSyncOperationsEntity],
   store,
 });
 

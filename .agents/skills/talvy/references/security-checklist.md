@@ -54,7 +54,7 @@ The score goes from 0 to 100 and comes with what to fix first. The audit finds e
 - [ ] `sessionId` is stable between requests, and it isn't the raw session token. Talvy stores it in its own tables.
 - [ ] `allowedOrigins` holds exact origins the team owns.
 - [ ] The token of an agent only opens the MCP route. Try it on the app's own API: a call that changes data has to fail.
-- [ ] Nothing gives an agent a way to call `confirmAction`. Approving belongs to a signed-in person's click. Send `Content-Security-Policy: frame-ancestors 'none'` for `/approvals/*`. Enable MCP `elicitation: true` only for trusted clients that prompt the person directly.
+- [ ] Nothing gives an agent a way to call `confirmAction`. Approving belongs to a signed-in person's click. Send `Content-Security-Policy: frame-ancestors 'none'` for `/approvals/*`. Check that RPC refuses confirmation even when the caller omits the WebMCP header.
 - [ ] The system prompt is static text. Rows can contain instructions planted by other users, so nothing dangerous may depend on the model ignoring them.
 
 ## Prove it

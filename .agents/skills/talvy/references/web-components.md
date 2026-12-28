@@ -108,7 +108,7 @@ import { z } from "zod";
 
 const rowSchema = z.object({ id: z.number(), name: z.string(), status: z.string() });
 
-registerTalvyView("products", (container, { card, busy, error, patchQuery, runAction, confirmAction }) => {
+registerTalvyView("products", (container, { card, busy, error, patchQuery, runAction }) => {
   // Failed calls come back in `error`, so there is nothing to handle here.
   const run = (call: Promise<unknown>) => void call.catch(() => undefined);
 
@@ -134,11 +134,10 @@ registerTalvyView("products", (container, { card, busy, error, patchQuery, runAc
   const pending = card.pendingConfirmation;
   if (pending !== undefined) {
     const notice = document.createElement("p");
-    notice.append(
-      pending.summary,
-      button("Confirm", () => run(confirmAction(pending.confirmationId))),
-      button("Cancel", () => run(patchQuery({}))),
-    );
+    const review = document.createElement("a");
+    review.href = "/approvals/" + encodeURIComponent(pending.confirmationId);
+    review.textContent = pending.summary;
+    notice.append(review);
     container.append(notice);
   }
 
@@ -209,4 +208,4 @@ registerTalvyWebMcp({
 }).catch((error: unknown) => console.error("WebMCP registration failed", error));
 ```
 
-If agents can reach entities that have no card on the page, build a small dialog that shows `pending.summary` and calls `client.confirm(pending.confirmationId)` on click.
+If agents can reach entities that have no card on the page, build a small dialog that shows `pending.summary` and links to the server approval page.

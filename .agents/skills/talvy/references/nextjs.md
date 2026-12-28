@@ -36,7 +36,7 @@ Talvy's clients call it for you. To test it with `curl`, send the session cookie
 | `/api/talvy/query` | `{ "entity": "products", "params": { "status": "active", "orderBy": "priceCents:asc", "limit": 50 } }` |
 | `/api/talvy/expand` | `{ "entity": "products", "ids": [1], "relations": ["reviews"] }` |
 | `/api/talvy/action` | `{ "entity": "products", "action": "archive", "ids": [1], "params": { "reason": "Test" } }` |
-| `/api/talvy/confirm` | `{ "confirmationId": "conf_..." }` for human approval |
+| `/api/talvy/confirm` | Always forbidden. Use the signed-in approval page |
 | `/api/talvy/confirmations` | `{ "confirmationId": "conf_..." }` for a read-only status check |
 | `/api/talvy/ui-state` | `{ "key": "products.selected", "value": [1, 2] }`. `GET` returns the stored state |
 
@@ -66,7 +66,7 @@ const bodySchema = z.object({ message: z.string().trim().min(1).max(4000) });
 
 // Keep this text static so providers can cache it. Never interpolate user or tenant data.
 const SYSTEM_PROMPT = `You help staff manage the product catalog. Use the tools for every fact.
-When a tool returns awaiting_human_confirmation, nothing has happened yet: say what is waiting and ask the user to press Confirm on the card.
+When a tool returns awaiting_human_confirmation, nothing has happened yet: say what is waiting and ask the user to open the review link and decide on the server page.
 A <talvy_ui_state> block holds what the user picked on the page. "These" means the ids in "products.selected" of the latest block.`;
 
 const writeTools = talvyRuntime
@@ -192,7 +192,7 @@ export function Assistant() {
 
 ## Card views
 
-Entities without a view get a plain table with a Confirm button, which is enough to approve actions. Add a view when people should be able to filter or act.
+Entities without a view get a plain table with a link to the server approval page. Add a view when people should be able to filter or act.
 
 ```tsx
 // src/components/products-view.tsx
@@ -210,7 +210,7 @@ interface ProductRow {
 
 const idsSchema = z.array(z.number());
 
-function ProductsView({ card, busy, error, patchQuery, runAction, confirmAction }: EntityViewProps<ProductRow>) {
+function ProductsView({ card, busy, error, patchQuery, runAction }: EntityViewProps<ProductRow>) {
   const [selected, setSelected, selection] = useAgentState("products.selected", [], { parse: idsSchema.parse });
   const pending = card.pendingConfirmation;
   const offset = card.offset ?? 0;
@@ -227,12 +227,7 @@ function ProductsView({ card, busy, error, patchQuery, runAction, confirmAction 
       {pending !== undefined && (
         <p>
           {pending.summary}{" "}
-          <button disabled={busy} onClick={() => void confirmAction(pending.confirmationId).catch(ignore)}>
-            Confirm
-          </button>
-          <button disabled={busy} onClick={() => void patchQuery({}).catch(ignore)}>
-            Cancel
-          </button>
+          <a href={"/approvals/" + encodeURIComponent(pending.confirmationId)}>Review</a>
         </p>
       )}
       <ul>
@@ -277,7 +272,7 @@ function ProductsView({ card, busy, error, patchQuery, runAction, confirmAction 
 export const productsView = defineEntityView("products", ProductsView);
 ```
 
-- **Always render `pendingConfirmation`.** Irreversible actions are staged for clicks too, so a view without a Confirm button leaves them stuck.
+- **Always render `pendingConfirmation`.** Irreversible actions are staged for clicks too, so a view without a review link leaves them stuck.
 - **An action replaces the card, including its query.** While an irreversible action waits, the card holds only the affected rows. After it ran, the card shows what `afterActionCard` returned. If your view has filters, keep them in `useState` and call `patchQuery(filters)` after the action and on Cancel.
 - A refused or failed action leaves the rows alone and puts the reason in `error`.
 - `EntityViewProps<ProductRow>` types the rows and checks nothing at run time. The rows come from your own server, so that is enough unless the entity and the page are deployed apart. Then parse them with Zod.

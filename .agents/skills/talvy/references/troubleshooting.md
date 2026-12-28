@@ -69,12 +69,12 @@ Run it with `npx tsx scripts/debug-talvy.mts`.
 | `STALE_REF` | The ref is older than 15 minutes, or a write changed that entity. Agents recover by selecting again, so no fix is needed |
 | `NOT_FOUND: Record ...` | The id doesn't exist or belongs to someone else. This is the scope working |
 | `NOT_FOUND: Confirmation ...` | Someone approves with a different tenant, user or `sessionId` than the one that staged it, or the memory store lost it in a restart. For MCP, use the approval page in [mcp-webmcp.md](mcp-webmcp.md#approving-actions-staged-over-mcp) |
-| `CONFIRMATION_INVALID` | The record changed after staging, so the approval no longer matches. Stage it again. If it happens every time, an exposed field changes on each read |
+| `CONFIRMATION_INVALID` | The person refused the request or the record changed after staging. Stage it again. If it happens every time, an exposed field changes on each read |
 | `CONFIRMATION_EXPIRED` | More than 5 minutes passed. Raise `confirmationTtlMs` in `createTalvyRuntime` |
 | `CONFIRMATION_CONSUMED` | A double click or a retry. The approval was used once, which doesn't say that the action worked. `talvy_check` or `runtime.checkApproval` does |
 | `Transaction function cannot return a promise` | `better-sqlite3`. Switch to `@libsql/client` |
 | `guard_rejected` | Not an error. Show `reason` to the person |
-| `refused` from `talvy_check` | The signed-in person refused the approval via `cancelConfirmation` or declined the MCP elicitation form. The action did not run |
+| `refused` from `talvy_check` | The signed-in person refused the approval via `cancelConfirmation`. The action did not run |
 | `TalvyPostCommitError` (`committed: true`) | The write committed, then session bookkeeping failed. Keep `error.receiptId`, check the record and never retry the write automatically |
 | `outcome_unknown` | An action called another service, which failed without a clear answer, or refused some of several rows. `reason` says which. The log has the error. Look for the `receiptId` in that service, where it arrived as the idempotency key. See [services.md](services.md#writing-to-another-service) |
 

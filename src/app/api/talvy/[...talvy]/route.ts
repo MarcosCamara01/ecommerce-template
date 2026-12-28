@@ -6,12 +6,12 @@ import { catalogReader, getTalvyContext } from "@/talvy/context";
 import { buildApprovalUrl } from "@/talvy/discovery";
 
 const reads = new Set(["query", "expand"]);
-const agentRoutes = new Set([...reads, "action", "confirmations"]);
+// The handler answers "confirm" with 403. The UI state routes stay closed.
+const agentRoutes = new Set([...reads, "action", "confirm", "confirmations"]);
 
 async function handle(request: NextRequest, route: TalvyNextRouteContext) {
   const { talvy = [] } = await route.params;
   const [segment] = talvy;
-  // Only the approval page can consume a confirmation. Never mount RPC /confirm.
   if (talvy.length !== 1 || !agentRoutes.has(segment)) {
     return new Response(null, { status: 404 });
   }

@@ -37,7 +37,8 @@ async function anonymous() {
     assert.equal((await read.json()).error.code, "INVALID_ENTITY");
   }
   assert.equal((await call("action", update)).status, 401);
-  assert.equal((await call("confirm", { confirmationId: "conf_forged" })).status, 404);
+  assert.equal((await call("confirm", { confirmationId: "conf_forged" })).status, 401);
+  assert.equal((await call("ui-state", { key: "k", value: 1 })).status, 404);
   const write = await mcp(post("/api/mcp", {
     jsonrpc: "2.0", id: 1, method: "tools/call",
     params: { name: "talvy_act", arguments: update },
@@ -144,7 +145,7 @@ async function store() {
   const direct = await rpc(post("/api/talvy/confirm", { confirmationId: id }, cookie), {
     params: Promise.resolve({ talvy: ["confirm"] }),
   });
-  assert.equal(direct.status, 404);
+  assert.equal(direct.status, 403);
   for (const other of [{ ...bob, userId: "alice" }, { ...bob, sessionId: "two" }]) {
     await assert.rejects(admin.confirmAction(other, id), { code: "NOT_FOUND" });
   }

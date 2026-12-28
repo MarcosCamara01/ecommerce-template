@@ -34,26 +34,24 @@ MCP clients send a bearer token, not the browser's cookie, so they need their ow
 
 ```ts
 // src/talvy/mcp-context.ts
-import type { TalvyContext } from "@talvy/core";
-import { findMcpToken } from "@/lib/mcp-tokens";
+import { createBearerContext } from "@talvy/mcp";
+import { verifyAgentToken } from "@/lib/auth";
 
-// One fixed value for all MCP traffic. The store also keys on tenant and user, so people never share a session.
-export const MCP_SESSION_ID = "mcp";
-
-export async function getMcpContext(req: Request): Promise<TalvyContext | null> {
-  const bearer = /^Bearer (.+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
-  const token = bearer === undefined ? null : await findMcpToken(bearer);
-  if (!token?.orgId) return null;
+export const getMcpContext = createBearerContext(async (token) => {
+  const grant = await verifyAgentToken(token, { audience: "/api/mcp" });
+  if (!grant) return null;
   return {
-    tenantId: token.orgId,
-    userId: token.userId,
-    sessionId: MCP_SESSION_ID,
-    roles: [token.role],
+    tenantId: grant.tenantId,
+    userId: grant.userId,
+    sessionId: grant.sessionId,
+    roles: grant.roles,
   };
-}
+});
 ```
 
-If the app has no such tokens yet, this is all they need. Put the table in the schema of the app and migrate:
+Implement `verifyAgentToken` in the app. Check expiry, audience, revocation and current membership. Bind the grant to the actual login session that issued it and reject it when that session ends. The bearer credential must never open the approval page. Missing or malformed credentials return 401 without consulting cookies.
+
+For opaque tokens, this optional PostgreSQL store checks expiry and membership. Supply the session ID from the issuing login. In `verifyAgentToken`, call `findMcpToken`, check that the bound session is still active and map the record to the grant above. Revoke tokens when sessions end.
 
 ```ts
 // src/lib/mcp-tokens.ts
@@ -65,6 +63,7 @@ import { members } from "@/db/schema";
 
 export const mcpTokens = pgTable("mcp_tokens", {
   id: text("id").primaryKey(),
+  sessionId: text("session_id").notNull(),
   hash: text("hash").notNull().unique(),
   orgId: text("org_id").notNull(),
   userId: text("user_id").notNull(),
@@ -74,7 +73,7 @@ export const mcpTokens = pgTable("mcp_tokens", {
 const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
 
 /** Show the result once. Only its hash is kept. */
-export async function createMcpToken(owner: { orgId: string; userId: string }): Promise<string> {
+export async function createMcpToken(owner: { sessionId: string; orgId: string; userId: string }): Promise<string> {
   const token = `mcp_${randomBytes(32).toString("base64url")}`;
   const expiresAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000);
   await db.insert(mcpTokens).values({ ...owner, id: randomUUID(), hash: hashOf(token), expiresAt });
@@ -84,7 +83,7 @@ export async function createMcpToken(owner: { orgId: string; userId: string }): 
 export async function findMcpToken(token: string) {
   // The role comes from today's membership, so a token ends when its person leaves the organization.
   const [found] = await db
-    .select({ orgId: members.orgId, userId: members.userId, role: members.role })
+    .select({ sessionId: mcpTokens.sessionId, orgId: members.orgId, userId: members.userId, role: members.role })
     .from(mcpTokens)
     .innerJoin(members, and(eq(members.orgId, mcpTokens.orgId), eq(members.userId, mcpTokens.userId)))
     .where(and(eq(mcpTokens.hash, hashOf(token)), gt(mcpTokens.expiresAt, new Date())));
@@ -99,14 +98,12 @@ export async function deleteMcpToken(owner: { orgId: string; userId: string }, i
 }
 ```
 
-Then add a page where a signed-in person creates a token, sees it once with the address of `/api/mcp`, and deletes it.
-
 - **Make a token that only opens `/api/mcp`.** Don't hand out the API keys of an app that has them, unless they can only read. With a key that may delete, the agent can call your API directly, and nobody approves anything.
 - **Don't generate `sessionId` per request.** Each MCP call is a separate HTTP request, so a random id makes every `ref` fail with `UNKNOWN_REF` and every approval with `NOT_FOUND`.
 - An argument that a tool doesn't have fails, and the error lists the valid ones. A model that misspells a filter can correct itself.
 - Tools that only read say so with `readOnlyHint`. Clients that ask before every write, such as ChatGPT, run those without asking.
 - **UI cards stay out of model context.** `_talvyCard` is stripped from both `content` and `structuredContent`, placed in `_meta.talvyCard`, and omitted in auto mode when known client capabilities lack MCP Apps support. When capabilities are unknown, auto mode includes the card. MCP resource listing and reads check each entity's `authorizeRead` before exposing its UI resource.
-- **Leave `optimization.deduplicate` off.** All of a person's MCP conversations share one Talvy session. With it on, unchanged rows from an earlier conversation are moved into `seenIds` instead of `rows`.
+- **Leave `optimization.deduplicate` off.** Conversations can share one login session. With it on, unchanged rows from an earlier conversation are moved into `seenIds` instead of `rows`.
 
 Check it without a client. Both headers are required:
 
@@ -155,7 +152,6 @@ Then check the tokens, with `jose` from npm, and pass this function as `getConte
 import type { TalvyContext } from "@talvy/core";
 import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { findMember } from "@/lib/auth";
-import { MCP_SESSION_ID } from "./mcp-context";
 
 let keys: JWTVerifyGetKey | undefined;
 
@@ -175,8 +171,8 @@ export async function getOAuthContext(req: Request): Promise<TalvyContext | null
     });
     if (typeof payload.sub !== "string" || !payload.sub) return null;
     const member = await findMember(payload.sub);
-    if (!member?.orgId) return null;
-    return { tenantId: member.orgId, userId: member.userId, sessionId: MCP_SESSION_ID, roles: [member.role] };
+    if (!member?.orgId || !member.sessionId) return null;
+    return { tenantId: member.orgId, userId: member.userId, sessionId: member.sessionId, roles: [member.role] };
   } catch (error) {
     if (!(error instanceof errors.JOSEError)) throw error;
     // Expired, meant for another app, or not signed by the provider. The message says which.
@@ -192,7 +188,7 @@ The user connects it at chatgpt.com/plugins with the plus button and **Add custo
 
 By default an irreversible action returns `awaiting_human_confirmation`. Give the person a link to the approval page. The agent can check the decision with `talvy_check`.
 
-Set `elicitation: true` on a server only if you trust the client to show the form to a person. An explicit yes approves the request. A decline, cancellation or explicit no refuses it. If the request is aborted mid-flight or the client has no form support, it stays pending and falls back to `approvalUrl(id)` or `/approvals/<id>`. Use an absolute URL when the client runs outside the app.
+Use an absolute `approvalUrl`. A client form cannot approve or refuse an action.
 
 ```tsx
 // src/app/approvals/[id]/page.tsx
@@ -201,7 +197,6 @@ import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 import { getTalvyContext } from "@/talvy/context";
-import { MCP_SESSION_ID } from "@/talvy/mcp-context";
 import { talvyRuntime } from "@/talvy/runtime";
 
 // Under "no-referrer", which some sites send with every page, browsers hide where a form comes from and Next.js refuses it.
@@ -225,7 +220,7 @@ function describeState({ status, note }: ApprovalReport, result: string | undefi
 async function getApprover(): Promise<TalvyContext> {
   const ctx = await getTalvyContext({ headers: await headers() });
   if (ctx === null) redirect("/login");
-  return { ...ctx, sessionId: MCP_SESSION_ID };
+  return ctx;
 }
 
 interface ApprovalProps {
@@ -299,7 +294,7 @@ export default function ApprovalPage(props: ApprovalProps) {
 - Approvals expire after 5 minutes. MCP users have to switch apps, so raise `confirmationTtlMs` in `createTalvyRuntime`, for example to `15 * 60_000`.
 - The approval is only as strong as the web login. An agent with a shell or a browser can approve its own request if it can sign in as the person, for example through a demo login. Tell the user when that's the case.
 - `runtime.cancelConfirmation(ctx, id, reason)` requires the original tenant, user and session. A refusal makes `talvy_check` return `refused`. A consumed approval with no receipt can still be running. Do not retry it.
-- Don't rely on the Confirm button inside MCP Apps cards. A card in someone else's MCP host runs on another origin, where it has no session cookie and the RPC route refuses it.
+- MCP Apps show the summary. Only the signed-in app can approve the request.
 
 ## MCP over stdio
 
@@ -308,18 +303,18 @@ For a local server started by the client. It acts as one fixed user, so take the
 ```ts
 // scripts/mcp-stdio.mts
 import { startTalvyMcpStdio } from "@talvy/mcp";
-import { MCP_SESSION_ID } from "@/talvy/mcp-context";
 import { talvyRuntime } from "@/talvy/runtime";
 
 const tenantId = process.env["TALVY_TENANT_ID"];
 const userId = process.env["TALVY_USER_ID"];
-if (!tenantId || !userId) throw new Error("Set TALVY_TENANT_ID and TALVY_USER_ID");
+const sessionId = process.env["TALVY_SESSION_ID"];
+if (!tenantId || !userId || !sessionId) throw new Error("Set tenant, user and session IDs");
 
 await startTalvyMcpStdio({
   name: "acme-catalog",
   version: "1.0.0",
   runtime: talvyRuntime,
-  resolveContext: () => ({ tenantId, userId, sessionId: MCP_SESSION_ID, roles: ["member"] }),
+  resolveContext: () => ({ tenantId, userId, sessionId, roles: ["member"] }),
 });
 ```
 
@@ -380,63 +375,9 @@ export const headLinks = renderTalvyHeadLinks();
 
 The default `mode: "entity"` registers per-entity tools in the browser. It needs the RPC route and the manifest. For paginated or multi-entity apps, pass `mode: "compact"` to register 3 tools (`talvy_query`, `talvy_act`, `talvy_check`) wired to `/api/talvy/query`, `/api/talvy/action`, and read-only `/api/talvy/confirmations` instead of per-entity tools. Compact queries need the default compact runtime. Pass `fetch` and `headers` directly to registration because compact mode uses only the endpoint of a supplied client. Use `getModelContext` from `@talvy/client/webmcp` to inspect `document.modelContext ?? navigator.modelContext`.
 
-```tsx
-// src/components/webmcp-tools.tsx
-"use client";
+Mount the generated `<TalvyBrowser />` from `talvy/browser.tsx` once inside the Next.js root layout. It registers compact WebMCP and, on automated browsers, `window.talvy` in `api-only` mode so the DOM stays intact. Use `webMcp={false}` or `browser={false}` to disable either channel. The query parameter `?talvy_ui=human` disables both at mount. Allow the router to serve `/llms.txt`, `/.well-known/talvy.json` and `/.well-known/mcp/server-card.json`.
 
-import { createTalvyClient } from "@talvy/client";
-import { registerTalvyWebMcp } from "@talvy/client/webmcp";
-import type { PendingConfirmationView } from "@talvy/core/client";
-import { useEffect, useState } from "react";
-
-const client = createTalvyClient();
-
-export function WebMcpTools() {
-  const [requests, setRequests] = useState<readonly PendingConfirmationView[]>([]);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    registerTalvyWebMcp({
-      client,
-      signal: controller.signal,
-      onConfirmationRequired: (next) => setRequests((waiting) => [...waiting, next]),
-    }).catch((error: unknown) => console.error("WebMCP registration failed", error));
-    return () => controller.abort();
-  }, []);
-
-  const [request] = requests;
-  if (request === undefined) {
-    return notice === null ? null : <p role="status">{notice}</p>;
-  }
-  return (
-    <div key={request.confirmationId} role="alertdialog" aria-label="Approve agent action">
-      <p>{request.summary}</p>
-      <button
-        onClick={async () => {
-          try {
-            const { result } = await client.confirm(request.confirmationId);
-            setRequests((waiting) => waiting.slice(1));
-            if (result.status === "outcome_unknown") {
-              setNotice("Nobody knows whether this was done. Check the record before you try again.");
-            } else if (result.status === "guard_rejected") {
-              setNotice(`Not done. ${result.reason}`);
-            } else {
-              setNotice("Approved and done.");
-            }
-          } catch (error) {
-            setRequests((waiting) => waiting.slice(1));
-            setNotice(error instanceof Error ? error.message : "Not done.");
-          }
-        }}
-      >
-        Approve
-      </button>
-      <button onClick={() => setRequests((waiting) => waiting.slice(1))}>Dismiss</button>
-    </div>
-  );
-}
-```
+A browser action returns `result.confirmation.confirmationId`. MCP returns `structuredContent.confirmation.confirmationId`. Link to the server review page. RPC rejects every direct `confirm` call, including calls without an agent header. Only server code may approve or refuse. An agent controlling the signed-in browser can still click buttons. Require separate verification outside that browser for stronger assurance.
 
 - **Abort the `signal` in the cleanup.** React strict mode runs the effect again before the first registration ends, and a browser refuses a second tool with the same name. `dispose()` from the result comes too late for that. It is meant for pages without effects.
 - **Test it in a real browser, not with a stand-in for the API.** In Chrome, turn on `chrome://flags/#enable-webmcp-testing`. Start Playwright's Chromium with `--enable-features=WebMCP`. Then `await document.modelContext.getTools()` lists the tools, and `document.modelContext.executeTool(tool, {})` runs one like an agent would.
