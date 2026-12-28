@@ -34,6 +34,123 @@ interface ProductFormProps {
   footer?: React.ReactNode;
 }
 
+const FORM_SECTION_CLASS =
+  "flex flex-col gap-3.5 rounded-photo-lg border border-line bg-fg/5 p-[22px]";
+
+function buildInitialPreview(initialData?: ProductFormData): PreviewValues {
+  return {
+    name: initialData?.basicInfo.name ?? "",
+    price: initialData?.basicInfo.price
+      ? String(initialData.basicInfo.price)
+      : "",
+    color: initialData?.variants[0]?.color ?? "",
+    image: initialData?.mainImageUrl ?? null,
+  };
+}
+
+function getProductFormCopy(mode: "create" | "edit", restoreArchived: boolean) {
+  if (mode === "create") {
+    return {
+      title: "New product",
+      subtitle: "Add a new product with variants and images to your store",
+      submitButtonText: "Create product",
+      resetButtonText: "Clear form",
+    };
+  }
+  return {
+    title: "Edit product",
+    subtitle: restoreArchived
+      ? "Review this archived product and explicitly restore it to the storefront"
+      : "Update product information, variants and images",
+    submitButtonText: restoreArchived ? "Restore product" : "Update product",
+    resetButtonText: "Reset changes",
+  };
+}
+
+function readPreviewFields(form: HTMLFormElement) {
+  const field = (name: string) =>
+    (form.elements.namedItem(name) as HTMLInputElement | null)?.value ?? "";
+  return {
+    name: field("name"),
+    price: field("price"),
+    color: (form.querySelector<HTMLInputElement>("#color-0")?.value ?? "").trim(),
+  };
+}
+
+function pickedMainImage(target: EventTarget): File | null {
+  if (
+    target instanceof HTMLInputElement &&
+    target.name === "mainImagePicker" &&
+    target.files?.[0]
+  ) {
+    return target.files[0];
+  }
+  return null;
+}
+
+function readSubmissionSnapshot(
+  basicInfoRef: BasicInfoRef,
+  mainImageRef: MainImageRef,
+  variantsSectionRef: VariantsSectionRef,
+) {
+  const basicInfo = {
+    name: basicInfoRef.name,
+    description: basicInfoRef.description,
+    price: basicInfoRef.price,
+    category: basicInfoRef.category,
+  };
+  const mainImage =
+    mainImageRef.hasNewImage && mainImageRef.file ? mainImageRef.file : null;
+  const imagesData = variantsSectionRef.getImages();
+  const variantsForSubmit = variantsSectionRef.getVariants().map((variant) => ({
+    id: variant.id,
+    color: variant.color,
+    sizes: variant.sizes,
+    imageCount: variant.imageCount,
+    existingImages: variant.existingImages,
+    removedImages: variant.removedImages,
+  }));
+  const [imageBatchError] = catalogImageBatchErrors([
+    ...(mainImage ? [mainImage] : []),
+    ...Object.values(imagesData).flat(),
+  ]);
+  return {
+    basicInfo,
+    mainImage,
+    existingMainImage: mainImageRef.existingUrl,
+    variantsForSubmit,
+    imagesData,
+    imageBatchError,
+  };
+}
+
+function ProductFormStatusAlert({ state }: { state: FormState }) {
+  if (!state.message) return null;
+  const heading = state.success
+    ? state.accepted
+      ? "Synchronization pending"
+      : "Success"
+    : "Error";
+  return (
+    <Alert variant={state.success ? "success" : "destructive"}>
+      {state.success ? (
+        <FiCheck className="h-4 w-4" />
+      ) : (
+        <FiX className="h-4 w-4" />
+      )}
+      <AlertTitle>{heading}</AlertTitle>
+      <AlertDescription>
+        {state.message}
+        {state.operationId && (
+          <span className="mt-2 block font-mono text-xs">
+            Operation: {state.operationId}
+          </span>
+        )}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
 export function ProductForm({
   mode,
   initialData,
@@ -50,28 +167,14 @@ export function ProductForm({
     errors: undefined,
   });
 
-  const initialPreview: PreviewValues = {
-    name: initialData?.basicInfo.name ?? "",
-    price: initialData?.basicInfo.price ? String(initialData.basicInfo.price) : "",
-    color: initialData?.variants[0]?.color ?? "",
-    image: initialData?.mainImageUrl ?? null,
-  };
+  const initialPreview = buildInitialPreview(initialData);
   const [preview, setPreview] = useState<PreviewValues>(initialPreview);
 
   // The form's fields own their values; the preview reads them as they change.
   const readPreview = (form: HTMLFormElement, target: EventTarget) => {
-    const field = (name: string) =>
-      (form.elements.namedItem(name) as HTMLInputElement | null)?.value ?? "";
-    const picked =
-      target instanceof HTMLInputElement &&
-      target.name === "mainImagePicker" &&
-      target.files?.[0];
-    setPreview((current) => ({
-      ...current,
-      name: field("name"),
-      price: field("price"),
-      color: (form.querySelector<HTMLInputElement>("#color-0")?.value ?? "").trim(),
-    }));
+    const fields = readPreviewFields(form);
+    setPreview((current) => ({ ...current, ...fields }));
+    const picked = pickedMainImage(target);
     if (picked) {
       // Same data-URL preview the main image picker uses.
       void readImagePreview(picked)
@@ -102,57 +205,39 @@ export function ProductForm({
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     try {
-      const basicInfo = {
-        name: basicInfoRef.current.name,
-        description: basicInfoRef.current.description,
-        price: basicInfoRef.current.price,
-        category: basicInfoRef.current.category,
-      };
-      const mainImage =
-        mainImageRef.current.hasNewImage && mainImageRef.current.file
-          ? mainImageRef.current.file
-          : null;
-      const variantsData = variantsSectionRef.current.getVariants();
-      const imagesData = variantsSectionRef.current.getImages();
-      const variantsForSubmit = variantsData.map((variant) => ({
-        id: variant.id,
-        color: variant.color,
-        sizes: variant.sizes,
-        imageCount: variant.imageCount,
-        existingImages: variant.existingImages,
-        removedImages: variant.removedImages,
-      }));
-      const [imageBatchError] = catalogImageBatchErrors([
-        ...(mainImage ? [mainImage] : []),
-        ...Object.values(imagesData).flat(),
-      ]);
-      if (imageBatchError) {
+      const snapshot = readSubmissionSnapshot(
+        basicInfoRef.current,
+        mainImageRef.current,
+        variantsSectionRef.current,
+      );
+      if (snapshot.imageBatchError) {
         setState({
           success: false,
-          message: imageBatchError,
-          errors: { images: [imageBatchError] },
+          message: snapshot.imageBatchError,
+          errors: { images: [snapshot.imageBatchError] },
         });
         return;
       }
 
-      const commandId = mode === "create"
-        ? await createCommand.prepare({
-            basicInfo,
-            mainImage,
-            variants: variantsForSubmit,
-            images: imagesData,
-          })
-        : undefined;
+      const commandId =
+        mode === "create"
+          ? await createCommand.prepare({
+              basicInfo: snapshot.basicInfo,
+              mainImage: snapshot.mainImage,
+              variants: snapshot.variantsForSubmit,
+              images: snapshot.imagesData,
+            })
+          : undefined;
       const formData = encodeProductFormData({
         mode,
         productId: initialData?.id,
         restoreArchived,
         commandId,
-        basicInfo,
-        mainImage,
-        existingMainImage: mainImageRef.current.existingUrl,
-        variants: variantsForSubmit,
-        images: imagesData,
+        basicInfo: snapshot.basicInfo,
+        mainImage: snapshot.mainImage,
+        existingMainImage: snapshot.existingMainImage,
+        variants: snapshot.variantsForSubmit,
+        images: snapshot.imagesData,
       });
 
       const result =
@@ -168,15 +253,11 @@ export function ProductForm({
         operationId: result.operationId,
       });
 
-      if (
-        mode === "create" &&
-        result.success &&
-        !result.accepted
-      ) {
+      if (mode === "create" && result.success && !result.accepted) {
         createCommand.clear();
       }
-      if (result.success && result.data && onSuccess) {
-        onSuccess(result.data);
+      if (result.success && result.data) {
+        onSuccess?.(result.data);
       }
     } catch {
       setState({
@@ -197,19 +278,7 @@ export function ProductForm({
     setState({ success: false, message: "", errors: undefined });
   };
 
-  const title = mode === "create" ? "New product" : "Edit product";
-  const subtitle =
-    mode === "create"
-      ? "Add a new product with variants and images to your store"
-      : restoreArchived
-        ? "Review this archived product and explicitly restore it to the storefront"
-        : "Update product information, variants and images";
-  const submitButtonText =
-    mode === "create"
-      ? "Create product"
-      : restoreArchived ? "Restore product" : "Update product";
-
-  const section = "flex flex-col gap-3.5 rounded-photo-lg border border-line bg-fg/5 p-[22px]";
+  const copy = getProductFormCopy(mode, restoreArchived);
 
   return (
     <form
@@ -220,9 +289,9 @@ export function ProductForm({
     >
       <div className="flex flex-col gap-2.5 pt-6 lg:pt-10">
         <h1 className="font-display text-[64px] leading-[0.82] lg:text-[min(160px,11vw)]">
-          {title}
+          {copy.title}
         </h1>
-        <p className="text-muted">{subtitle}</p>
+        <p className="text-muted">{copy.subtitle}</p>
       </div>
 
       {restoreArchived && (
@@ -235,34 +304,14 @@ export function ProductForm({
         </Alert>
       )}
 
-      {state.message && (
-        <Alert variant={state.success ? "success" : "destructive"}>
-          {state.success ? (
-            <FiCheck className="h-4 w-4" />
-          ) : (
-            <FiX className="h-4 w-4" />
-          )}
-          <AlertTitle>
-            {state.success
-              ? state.accepted
-                ? "Synchronization pending"
-                : "Success"
-              : "Error"}
-          </AlertTitle>
-          <AlertDescription>
-            {state.message}
-            {state.operationId && (
-              <span className="mt-2 block font-mono text-xs">
-                Operation: {state.operationId}
-              </span>
-            )}
-          </AlertDescription>
-        </Alert>
-      )}
+      <ProductFormStatusAlert state={state} />
 
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex flex-col gap-4">
-          <section aria-labelledby="basic-info-title" className={section}>
+          <section
+            aria-labelledby="basic-info-title"
+            className={FORM_SECTION_CLASS}
+          >
             <h2 id="basic-info-title" className="text-lg font-semibold">
               Basic information
             </h2>
@@ -274,7 +323,10 @@ export function ProductForm({
             />
           </section>
 
-          <section aria-labelledby="main-image-title" className={section}>
+          <section
+            aria-labelledby="main-image-title"
+            className={FORM_SECTION_CLASS}
+          >
             <h2 id="main-image-title" className="text-lg font-semibold">
               Main image
             </h2>
@@ -286,7 +338,10 @@ export function ProductForm({
             />
           </section>
 
-          <section aria-labelledby="variants-title" className={section}>
+          <section
+            aria-labelledby="variants-title"
+            className={FORM_SECTION_CLASS}
+          >
             <h2 id="variants-title" className="text-lg font-semibold">
               Product variants
             </h2>
@@ -304,7 +359,7 @@ export function ProductForm({
         <aside className="flex flex-col gap-3.5 max-lg:order-first lg:sticky lg:top-[88px]">
           <StorefrontPreview values={preview} />
           <LoadingButton loading={isLoading} className="w-full text-base">
-            {submitButtonText}
+            {copy.submitButtonText}
           </LoadingButton>
           <Button
             type="reset"
@@ -313,7 +368,7 @@ export function ProductForm({
             size="sm"
             className="w-full"
           >
-            {mode === "create" ? "Clear form" : "Reset changes"}
+            {copy.resetButtonText}
           </Button>
         </aside>
       </div>

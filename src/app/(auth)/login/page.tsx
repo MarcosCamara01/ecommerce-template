@@ -2,11 +2,10 @@
 
 import { Suspense, type FormEvent, useRef } from "react";
 import { useSearchParams } from "next/navigation";
-import { FaGoogle } from "react-icons/fa6";
 
 import { AuthShell } from "@/components/auth/AuthShell";
 import { FormError } from "@/components/auth/FormError";
-import { Button } from "@/components/ui/button";
+import { GoogleAuthOption } from "@/components/auth/GoogleAuthOption";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -141,23 +140,11 @@ function LoginContent() {
         </LoadingButton>
 
         {googleAuthEnabled && (
-          <>
-            <div aria-hidden="true" className="flex items-center gap-3 text-13 text-muted">
-              <span className="h-px grow bg-fg/25" />
-              <span>or</span>
-              <span className="h-px grow bg-fg/25" />
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => signInWithGoogle.mutate({ callbackURL })}
-              disabled={isLoading}
-              className="w-full"
-            >
-              <FaGoogle className="size-4" aria-hidden="true" />
-              {isGoogleLoading ? "Connecting to Google…" : "Continue with Google"}
-            </Button>
-          </>
+          <GoogleAuthOption
+            disabled={isLoading}
+            loading={isGoogleLoading}
+            onContinue={() => signInWithGoogle.mutate({ callbackURL })}
+          />
         )}
       </form>
     </AuthShell>
