@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 
 import { GET as manifest } from "../../src/app/.well-known/talvy.json/route.ts";
+import { GET as llmsTxt } from "../../src/app/llms.txt/route.ts";
 import { GET as prune } from "../../src/app/api/cron/talvy-sessions/route.ts";
 import { POST as mcp } from "../../src/app/api/mcp/route.ts";
 import { POST as rpc } from "../../src/app/api/talvy/[...talvy]/route.ts";
@@ -72,10 +73,21 @@ const jobState = async (admin) =>
 async function anonymous() {
   const response = await manifest(new NextRequest(origin + "/.well-known/talvy.json"));
   assert.deepEqual((await response.json()).entities.map((entity) => entity.name), ["products"]);
+  const badBearerDiscovery = await manifest(new NextRequest(origin + "/.well-known/talvy.json", {
+    headers: { authorization: "Basic YTpi" },
+  }));
+  assert.equal(badBearerDiscovery.status, 401);
+  assert.equal(badBearerDiscovery.headers.get("www-authenticate"), 'Bearer error="invalid_token"');
   for (const entity of ["cartItems", "orders", "checkoutIntents", "fulfillmentWork", "users"]) {
     const read = await call("query", { entity });
     assert.equal((await read.json()).error.code, "INVALID_ENTITY");
   }
+  const crossOriginRead = await rpc(new NextRequest(origin + "/api/talvy/query", {
+    method: "POST",
+    headers: { origin: "https://evil.example", "content-type": "application/json" },
+    body: JSON.stringify({ entity: "products" }),
+  }), { params: Promise.resolve({ talvy: ["query"] }) });
+  assert.equal(crossOriginRead.status, 403);
   assert.equal((await call("action", update)).status, 401);
   assert.equal((await call("confirm", { confirmationId: "conf_forged" })).status, 401);
   assert.equal((await call("ui-state", { key: "k", value: 1 })).status, 404);
@@ -126,8 +138,19 @@ async function store() {
   const { card } = await catalog.json();
   assert.equal(card.totalCount, 22);
   assert.equal(card.hasMore, true);
+  // Cookie-less HTTP agents can read public products without an Origin header.
+  const headlessCatalog = await rpc(new NextRequest(origin + "/api/talvy/query", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ entity: "products", where: { id: { in: [1, 2] } } }),
+  }), { params: Promise.resolve({ talvy: ["query"] }) });
+  assert.equal(headlessCatalog.status, 200);
+  assert.equal((await headlessCatalog.json()).count, 2);
   const variants = await shopper.expand(alice, "products", { ids: [1], relations: ["variants"] });
   assert.deepEqual(variants.items[0].data.variants, [{ id: 1, productId: 1, color: "blue" }]);
+  const aliceCart = await read(alice, "cartItems");
+  assert.deepEqual(aliceCart.rows[0].variant, { id: 1, productId: 1, color: "blue" });
+  assert.doesNotMatch(JSON.stringify(aliceCart.rows), /stripeId|price_private/i);
 
   for (const entity of ["cartItems", "orders", "checkoutIntents"]) {
     const mine = await read(alice, entity);
@@ -243,6 +266,23 @@ async function bearer({ alice, aliceCookie, aliceToken, bobCookie, bobToken, con
   assert.deepEqual(await toolNames(aliceToken), ["talvy_act", "talvy_query"]);
   assert.deepEqual(await toolNames(bobToken), ["talvy_act", "talvy_check", "talvy_query"]);
 
+  const aliceBearerDiscovery = await manifest(new NextRequest(origin + "/.well-known/talvy.json", {
+    headers: { authorization: `Bearer ${aliceToken}` },
+  }));
+  assert.equal(aliceBearerDiscovery.status, 200);
+  assert.deepEqual((await aliceBearerDiscovery.json()).entities.map((entity) => entity.name).sort(), [
+    "cartItems", "checkoutIntents", "orders", "products",
+  ]);
+  const bobBearerLlms = await llmsTxt(new NextRequest(origin + "/llms.txt", {
+    headers: { authorization: `Bearer ${bobToken}` },
+  }));
+  assert.equal(bobBearerLlms.status, 200);
+  assert.match(await bobBearerLlms.text(), /fulfillmentWork/);
+  const badBearerWithCookieDiscovery = await manifest(new NextRequest(origin + "/.well-known/talvy.json", {
+    headers: { authorization: "Bearer mcp_forged", cookie: aliceCookie },
+  }));
+  assert.equal(badBearerWithCookieDiscovery.status, 401);
+
   const orderNumbers = async (token) =>
     JSON.stringify(await callTool("talvy_query", { entity: "orders" }, { token })).match(/\b100[12]\b/g);
   assert.deepEqual(await orderNumbers(aliceToken), ["1001"]);
@@ -267,9 +307,9 @@ async function bearer({ alice, aliceCookie, aliceToken, bobCookie, bobToken, con
     await refusedTool(bobToken, name, { confirmationId });
   }
   const headers = { origin, authorization: `Bearer ${bobToken}`, "content-type": "application/json" };
-  for (const segment of ["confirm", "confirmations", "action"]) {
+  for (const segment of ["query", "confirm", "confirmations", "action"]) {
     const response = await rpc(new NextRequest(`${origin}/api/talvy/${segment}`, {
-      method: "POST", headers, body: JSON.stringify({ confirmationId }),
+      method: "POST", headers, body: JSON.stringify(segment === "query" ? { entity: "products" } : { confirmationId }),
     }), { params: Promise.resolve({ talvy: [segment] }) });
     assert.equal(response.status, 401, segment);
   }

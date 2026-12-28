@@ -39,7 +39,7 @@ export const productsEntity = createDrizzlePgEntity({
   compactPreview: ({ id, name, price, category }) => ({ id, name, price, category }),
   scope: (_, table) => isNull(table.archivedAt),
   filters: {
-    id: ["eq"],
+    id: ["eq", "in"],
     name: ["eq", "contains"],
     category: ["eq"],
     price: ["eq", "gte", "lte"],
@@ -63,12 +63,23 @@ const cartScope = (ctx: TalvyContext, table: typeof cartItems) =>
 
 export const cartItemsEntity = createDrizzlePgEntity({
   name: "cartItems",
-  description: "The signed-in shopper's cart lines",
+  description: "The signed-in shopper's cart lines with variant color and productId",
   db,
   table: cartItems,
   expose: ["id", "variantId", "quantity", "size"],
   scope: cartScope,
   filters: { id: ["eq"], variantId: ["eq"], size: ["eq"] },
+  relations: {
+    variant: {
+      table: productsVariants,
+      localKey: "variantId",
+      targetKey: "id",
+      cardinality: "one",
+      lazy: false,
+      expose: ["id", "productId", "color"],
+      scope: (_, table) => isNull(table.archivedAt),
+    },
+  },
   actions: {
     setQuantity: defineAction({
       risk: "reversible",

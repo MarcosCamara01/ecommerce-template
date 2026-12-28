@@ -1,11 +1,13 @@
 # Talvy 0.8.1 in the store
 
-The public manifest at `/.well-known/talvy.json` and the guide at `/llms.txt` describe what the current visitor can use. Both responses are private and uncached. Automated browsers get `window.talvy` and, on supported browsers, compact WebMCP tools. The client uses `api-only` to preserve the storefront DOM.
+The public manifest at `/.well-known/talvy.json` and the guide at `/llms.txt` describe what the current caller can use, whether signed in with a Better Auth cookie or a Bearer token. Both responses are private and uncached, and an invalid Bearer header fails closed with 401. `GET /` advertises discovery via RFC 8288 `Link` headers and negotiates `Accept: text/markdown` directly to `/llms.txt`. `/.well-known/mcp/server-card.json` resolves the canonical origin dynamically on each request.
+
+Human browsers (`navigator.webdriver !== true` without WebMCP) see the standard storefront with zero Talvy network requests or DOM changes. User browsers that expose W3C WebMCP (`document.modelContext`) register the compact 3-tool set (`talvy_query`, `talvy_act`, `talvy_check`) without altering the storefront DOM. Automated browsers (`navigator.webdriver === true`) without WebMCP receive the zero-input `window.talvy` text surface with a **Switch to standard UI** button (or `?talvy_ui=human` for visual E2E runs), while human-only form routes (`/approvals/*`, `/mcp-access`, and auth pages) always keep their standard forms (`api-only`).
 
 | Caller | Access |
 | --- | --- |
-| Visitor | Active products and active variants through the browser API. Each request has its own memory store. Use IDs or inline relations across requests. |
-| Signed-in shopper | Also their cart, orders with line items, and checkout attempts. Only cart quantity and removal can change immediately. |
+| Visitor | Active products and active variants through `window.talvy` or cookie-less `POST /api/talvy/query`. Each request has its own memory store. Use IDs or inline relations across requests. |
+| Signed-in shopper | Also their cart (with inline `variant.productId` and `variant.color`), orders with line items, and checkout attempts. Only cart quantity and removal can change immediately. |
 | Administrator | Also fulfillment jobs and catalog sync status. The same ownership filters still apply to shopping data. |
 
 ## MCP authentication
@@ -27,7 +29,7 @@ claude mcp add --transport http store https://<store>/api/mcp --header "Authoriz
 - A token lasts up to seven days. It ends sooner when the login session expires or is deleted. Sign-out and password reset both delete the session, and the foreign key deletes the grant.
 - An `Authorization` header decides alone. A missing scheme, a malformed value, or an unknown token gets a 401, even next to a valid cookie.
 - A 401 carries `WWW-Authenticate: Bearer`, with `error="invalid_token"` when the request sent a credential. It has no `resource_metadata`, because the store runs no OAuth server. Clients that only support OAuth, such as ChatGPT, cannot connect yet.
-- The RPC route at `/api/talvy` and the approval page read only the cookie. A token gets a 401 from one and a 404 page from the other.
+- The RPC route at `/api/talvy` and the approval page read only the cookie for signed-in callers. A token gets a 401 from authenticated RPC routes and a 404 page from the approval page. Cookie-less `POST /api/talvy/query` and `expand` allow public catalog reads without an `Origin` header, while rejecting explicit cross-site origins and requiring `Origin` on every cookie-bearing request or write.
 
 ## Approvals
 
