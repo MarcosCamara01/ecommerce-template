@@ -181,3 +181,22 @@ test("canonical host redirects still precede protected-route authorization", asy
   assert.equal(response.headers.get("location"), canonicalRedirect.href);
   assert.equal(proxy.principalReads(), 0);
 });
+
+test("home route advertises Talvy discovery links and negotiates Accept: text/markdown", async () => {
+  const proxy = loadProxy();
+
+  const html = await proxy.request("/", {
+    headers: { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+  });
+  assert.equal(html.headers.get("x-middleware-next"), "1");
+  assert.equal(html.headers.get("x-middleware-rewrite"), null);
+  assert.match(html.headers.get("link") ?? "", /<\/llms\.txt>; rel="alternate"; type="text\/markdown"/);
+  assert.match(html.headers.get("link") ?? "", /<\/\.well-known\/talvy\.json>; rel="describedby"/);
+  assert.equal(html.headers.get("vary"), "Accept");
+
+  const md = await proxy.request("/", {
+    headers: { accept: "text/markdown, text/html;q=0.8" },
+  });
+  assert.equal(new URL(md.headers.get("x-middleware-rewrite")).pathname, "/llms.txt");
+  assert.equal(md.headers.get("vary"), "Accept, Cookie, Authorization");
+});

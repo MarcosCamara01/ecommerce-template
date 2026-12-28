@@ -1,7 +1,9 @@
 import "server-only";
 
 import type { TalvyContext } from "talvy/core";
+import { createBearerContext } from "talvy/mcp";
 
+import { findMcpGrantLogin } from "@/lib/data-access/talvy/grants";
 import { auth } from "@/utils/auth";
 
 interface Login {
@@ -25,6 +27,25 @@ export async function getTalvyContext(
 ): Promise<TalvyContext | null> {
   const login = await auth.api.getSession({ headers: request.headers });
   return login && toTalvyContext({ sessionId: login.session.id, user: login.user });
+}
+
+const getGrantContext = createBearerContext(async (token) => {
+  const login = await findMcpGrantLogin(token);
+  return login && toTalvyContext(login);
+});
+
+/**
+ * Resolves either a verified Bearer grant or a browser session cookie.
+ * When an Authorization header is present, it decides alone and never falls back to the cookie.
+ */
+export async function resolveAgentRequestContext(
+  request: Request,
+): Promise<{ ctx: TalvyContext | null; hasAuthorizationHeader: boolean }> {
+  const hasAuthorizationHeader = request.headers.has("authorization");
+  const ctx = await (hasAuthorizationHeader
+    ? getGrantContext(request)
+    : getTalvyContext(request));
+  return { ctx, hasAuthorizationHeader };
 }
 
 export function catalogReader(): TalvyContext {
