@@ -13,10 +13,17 @@ const ROOT_ONLY_SEGMENTS = new Set([
   "search",
   "cart",
   "wishlist",
+  "mcp-access",
   "result",
   "robots.txt",
   "sitemap.xml",
+  "llms.txt",
   ...Object.values(AUTH_PAGES).map((path) => path.slice(1)),
+]);
+
+const WELL_KNOWN_PATHS = new Set([
+  "/.well-known/talvy.json",
+  "/.well-known/mcp/server-card.json",
 ]);
 
 /**
@@ -53,10 +60,23 @@ export function pathShould404(pathname: string): boolean {
     return rest.length > 1 || parsePositiveIntegerId(rest[0]) === null;
   }
 
-  if (first === "api" || first === "admin") {
-    // Their real descendants have at least three URL segments. A two-segment
+  if (first === "api") {
+    if (rest.length === 1 && rest[0] === "mcp") return false;
+    // Other API descendants have at least three URL segments. A two-segment
     // miss would otherwise fall through to `[category]/[id]`.
     return rest.length === 1;
+  }
+
+  if (first === "admin") {
+    return rest.length === 1;
+  }
+
+  if (first === "approvals") {
+    return rest.length !== 1;
+  }
+
+  if (first === ".well-known") {
+    return !WELL_KNOWN_PATHS.has(`/${segments.join("/")}`);
   }
 
   if (first === "help") {

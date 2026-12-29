@@ -690,6 +690,91 @@ CREATE TABLE IF NOT EXISTS app_private.fulfillment_replay_audit (
   CONSTRAINT fulfillment_replay_audit_reason_check
     CHECK(char_length(btrim(reason)) BETWEEN 1 AND 500)
 );
+CREATE TABLE IF NOT EXISTS app_private.mcp_grants (
+  session_id text PRIMARY KEY NOT NULL,
+  token_hash text NOT NULL,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT mcp_grants_token_hash_unique UNIQUE(token_hash),
+  CONSTRAINT mcp_grants_session_id_session_id_fk FOREIGN KEY(session_id)
+    REFERENCES app_private.session(id) ON DELETE CASCADE ON UPDATE NO ACTION
+);
+CREATE TABLE IF NOT EXISTS app_private.talvy_confirmations (
+  confirmation_id text PRIMARY KEY NOT NULL,
+  tenant_id text NOT NULL,
+  user_id text NOT NULL,
+  session_id text NOT NULL,
+  entity text NOT NULL,
+  action text NOT NULL,
+  ids_json text NOT NULL,
+  params_json text NOT NULL,
+  payload_hash text NOT NULL,
+  summary text NOT NULL,
+  status text DEFAULT 'pending' NOT NULL,
+  expires_at bigint NOT NULL,
+  consumed_at bigint,
+  created_at bigint NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_private.talvy_ledger_entries (
+  seq serial PRIMARY KEY NOT NULL,
+  id text NOT NULL,
+  tenant_id text NOT NULL,
+  user_id text NOT NULL,
+  session_id text NOT NULL,
+  epoch integer NOT NULL,
+  turn integer NOT NULL,
+  kind text NOT NULL,
+  payload_json text NOT NULL,
+  created_at bigint NOT NULL,
+  CONSTRAINT talvy_ledger_entries_id_unique UNIQUE(id)
+);
+CREATE TABLE IF NOT EXISTS app_private.talvy_refs (
+  ref_id text PRIMARY KEY NOT NULL,
+  tenant_id text NOT NULL,
+  user_id text NOT NULL,
+  session_id text NOT NULL,
+  entity text NOT NULL,
+  ids_json text NOT NULL,
+  query_json text NOT NULL,
+  stale boolean DEFAULT false NOT NULL,
+  created_turn integer NOT NULL,
+  expires_at bigint NOT NULL,
+  created_at bigint NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_private.talvy_sessions (
+  tenant_id text NOT NULL,
+  user_id text NOT NULL,
+  session_id text NOT NULL,
+  current_turn integer DEFAULT 0 NOT NULL,
+  current_epoch integer DEFAULT 0 NOT NULL,
+  epoch_start_turn integer DEFAULT 0 NOT NULL,
+  epoch_tokens_est integer DEFAULT 0 NOT NULL,
+  milestone_json text,
+  updated_at bigint NOT NULL,
+  CONSTRAINT talvy_sessions_tenant_id_user_id_session_id_pk PRIMARY KEY(tenant_id,user_id,session_id)
+);
+CREATE TABLE IF NOT EXISTS app_private.talvy_ui_events (
+  seq serial PRIMARY KEY NOT NULL,
+  id text NOT NULL,
+  tenant_id text NOT NULL,
+  user_id text NOT NULL,
+  session_id text NOT NULL,
+  entity text NOT NULL,
+  event_type text NOT NULL,
+  summary_json text NOT NULL,
+  consumed_at_turn integer,
+  created_at bigint NOT NULL,
+  CONSTRAINT talvy_ui_events_id_unique UNIQUE(id)
+);
+CREATE TABLE IF NOT EXISTS app_private.talvy_ui_state (
+  tenant_id text NOT NULL,
+  user_id text NOT NULL,
+  session_id text NOT NULL,
+  state_key text NOT NULL,
+  value_json text NOT NULL,
+  updated_at bigint NOT NULL,
+  CONSTRAINT talvy_ui_state_tenant_id_user_id_session_id_state_key_pk PRIMARY KEY(tenant_id,user_id,session_id,state_key)
+);
 
 DO $$
 DECLARE canonical_constraint record;
@@ -811,7 +896,11 @@ BEGIN
       ('idx_fulfillment_work_claim', 'fulfillment_work', ARRAY['state', 'next_attempt_at', 'lease_expires_at']::text[]),
       ('idx_fulfillment_effect_claim', 'fulfillment_effects', ARRAY['state', 'next_attempt_at', 'lease_expires_at']::text[]),
       ('idx_fulfillment_effect_work', 'fulfillment_effects', ARRAY['work_id']::text[]),
-      ('idx_fulfillment_replay_audit_target', 'fulfillment_replay_audit', ARRAY['target_kind', 'target_id', 'created_at']::text[])
+      ('idx_fulfillment_replay_audit_target', 'fulfillment_replay_audit', ARRAY['target_kind', 'target_id', 'created_at']::text[]),
+      ('idx_talvy_confirmations_session_status', 'talvy_confirmations', ARRAY['tenant_id', 'user_id', 'session_id', 'status']::text[]),
+      ('idx_talvy_ledger_session_epoch_kind', 'talvy_ledger_entries', ARRAY['tenant_id', 'user_id', 'session_id', 'epoch', 'kind', 'seq']::text[]),
+      ('idx_talvy_refs_session_entity', 'talvy_refs', ARRAY['tenant_id', 'user_id', 'session_id', 'entity']::text[]),
+      ('idx_talvy_ui_events_session_pending', 'talvy_ui_events', ARRAY['tenant_id', 'user_id', 'session_id', 'consumed_at_turn', 'seq']::text[])
     ) AS contract(index_name, table_name, columns)
   LOOP
     expected_is_unique :=
@@ -937,6 +1026,13 @@ ALTER TABLE app_private.catalog_sync_replay_audit OWNER TO app_owner;
 ALTER TABLE app_private.fulfillment_work OWNER TO app_owner;
 ALTER TABLE app_private.fulfillment_effects OWNER TO app_owner;
 ALTER TABLE app_private.fulfillment_replay_audit OWNER TO app_owner;
+ALTER TABLE app_private.mcp_grants OWNER TO app_owner;
+ALTER TABLE app_private.talvy_confirmations OWNER TO app_owner;
+ALTER TABLE app_private.talvy_ledger_entries OWNER TO app_owner;
+ALTER TABLE app_private.talvy_refs OWNER TO app_owner;
+ALTER TABLE app_private.talvy_sessions OWNER TO app_owner;
+ALTER TABLE app_private.talvy_ui_events OWNER TO app_owner;
+ALTER TABLE app_private.talvy_ui_state OWNER TO app_owner;
 
 DO $$
 DECLARE role_name text;
@@ -1085,6 +1181,15 @@ GRANT SELECT, INSERT, UPDATE ON
   app_private.fulfillment_work, app_private.fulfillment_effects
 TO app_runtime;
 GRANT INSERT ON app_private.fulfillment_replay_audit TO app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+  app_private.mcp_grants,
+  app_private.talvy_confirmations, app_private.talvy_refs
+TO app_runtime;
+GRANT SELECT, INSERT, DELETE ON
+  app_private.talvy_ledger_entries, app_private.talvy_sessions,
+  app_private.talvy_ui_events
+TO app_runtime;
+GRANT SELECT, DELETE ON app_private.talvy_ui_state TO app_runtime;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA app_private TO app_runtime;
 
 COMMIT;

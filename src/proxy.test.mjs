@@ -92,6 +92,17 @@ test("same-origin writes and writes without a cookie reach the route", async () 
   }
 });
 
+test("MCP clients outside the browser pass, and a Bearer token does not excuse a cross-origin cookie", async () => {
+  const proxy = loadProxy();
+  const send = (headers) => proxy.request("/api/mcp", { method: "POST", headers });
+  const authorization = "Bearer mcp_x";
+  const cookie = "better-auth.session_token=x";
+  assert.equal((await send({ authorization })).headers.get("x-middleware-next"), "1");
+  assert.equal((await send({ cookie, origin: APP_ORIGIN })).headers.get("x-middleware-next"), "1");
+  assert.equal((await send({ cookie })).status, 403);
+  assert.equal((await send({ authorization, cookie, origin: "https://evil.example" })).status, 403);
+});
+
 test("reads are not origin-checked", async () => {
   const proxy = loadProxy();
   for (const path of COOKIE_WRITE_ROUTES) {
@@ -104,7 +115,7 @@ test("reads are not origin-checked", async () => {
 
 test("webhooks, cron jobs, and Better Auth keep their own credential checks", async () => {
   const proxy = loadProxy();
-  for (const path of ["/api/stripe/webhooks", "/api/cron/fulfillment", "/api/cron/catalog-sync", "/api/auth/sign-in/email", "/api/auth/email-form"]) {
+  for (const path of ["/api/stripe/webhooks", "/api/cron/fulfillment", "/api/cron/catalog-sync", "/api/cron/talvy-sessions", "/api/auth/sign-in/email", "/api/auth/email-form"]) {
     for (const method of ["GET", "POST"]) {
       const response = await proxy.request(path, write(method, { origin: "https://evil.example" }));
       assert.equal(response.headers.get("x-middleware-next"), "1", `${method} ${path}`);
@@ -154,7 +165,7 @@ test("orders admit signed-in users while admin descendants require catalog capab
 
 test("scheduled jobs run on the deployment host instead of being redirected", async () => {
   const proxy = loadProxy({ canonicalRedirect: new URL("https://shop.example.test/") });
-  for (const path of ["/api/cron/fulfillment", "/api/cron/catalog-sync"]) {
+  for (const path of ["/api/cron/fulfillment", "/api/cron/catalog-sync", "/api/cron/talvy-sessions"]) {
     const response = await proxy.request(path);
     assert.equal(response.headers.get("location"), null, path);
     assert.equal(response.headers.get("x-middleware-next"), "1", path);
@@ -169,4 +180,23 @@ test("canonical host redirects still precede protected-route authorization", asy
   const response = await proxy.request("/orders/1?from=checkout");
   assert.equal(response.headers.get("location"), canonicalRedirect.href);
   assert.equal(proxy.principalReads(), 0);
+});
+
+test("home route advertises Talvy discovery links and negotiates Accept: text/markdown", async () => {
+  const proxy = loadProxy();
+
+  const html = await proxy.request("/", {
+    headers: { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" },
+  });
+  assert.equal(html.headers.get("x-middleware-next"), "1");
+  assert.equal(html.headers.get("x-middleware-rewrite"), null);
+  assert.match(html.headers.get("link") ?? "", /<\/llms\.txt>; rel="alternate"; type="text\/markdown"/);
+  assert.match(html.headers.get("link") ?? "", /<\/\.well-known\/talvy\.json>; rel="describedby"/);
+  assert.equal(html.headers.get("vary"), "Accept");
+
+  const md = await proxy.request("/", {
+    headers: { accept: "text/markdown, text/html;q=0.8" },
+  });
+  assert.equal(new URL(md.headers.get("x-middleware-rewrite")).pathname, "/llms.txt");
+  assert.equal(md.headers.get("vary"), "Accept, Cookie, Authorization");
 });

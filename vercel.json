@@ -9,6 +9,10 @@
     {
       "path": "/api/cron/catalog-sync",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/talvy-sessions",
+      "schedule": "17 3 * * *"
     }
   ]
 }

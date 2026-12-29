@@ -4,7 +4,11 @@ import { config } from "dotenv";
 config({ path: ".env.local" });
 
 export default defineConfig({
-  schema: "./src/lib/db/drizzle/schema/index.ts",
+  // talvy.ts stays out of the index, which client components import for its Zod schemas.
+  schema: [
+    "./src/lib/db/drizzle/schema/index.ts",
+    "./src/lib/db/drizzle/schema/talvy.ts",
+  ],
   out: "./drizzle/migrations",
   dialect: "postgresql",
   dbCredentials: {

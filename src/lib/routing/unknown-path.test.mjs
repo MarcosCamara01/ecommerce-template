@@ -36,6 +36,13 @@ describe("pathShould404", () => {
       "/sweatshirts/3",
       "/robots.txt",
       "/sitemap.xml",
+      "/llms.txt",
+      "/.well-known/talvy.json",
+      "/.well-known/mcp/server-card.json",
+      "/api/mcp",
+      "/api/talvy/query",
+      "/approvals/conf_123",
+      "/mcp-access",
     ]) {
       assert.equal(pathShould404(pathname), false, pathname);
     }
@@ -57,6 +64,7 @@ describe("pathShould404", () => {
       "/new-in/foo",
       "/cart/foo",
       "/wishlist/foo",
+      "/mcp-access/foo",
       "/result/foo",
       "/orders/not-a-number",
       "/admin/unknown",
@@ -69,6 +77,10 @@ describe("pathShould404", () => {
       "/t-shirts/1/extra",
       "/robots.txt/foo",
       "/sitemap.xml/foo",
+      "/llms.txt/foo",
+      "/.well-known/unknown.json",
+      "/approvals",
+      "/approvals/conf_123/extra",
       "/humans.txt",
       "/__/not-found/fallback",
     ]) {
